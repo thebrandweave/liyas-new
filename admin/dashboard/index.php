@@ -256,7 +256,9 @@ try {
         .combined-orders-box {
             display: flex;
             align-items: baseline;
-            gap: 14px;
+            flex-wrap: wrap;
+            row-gap: 4px;
+            column-gap: 12px;
         }
         .pending-pill-alert {
             background: #fee2e2;
@@ -269,6 +271,61 @@ try {
             display: inline-flex;
             align-items: center;
             gap: 4px;
+            white-space: nowrap;
+        }
+        .dashboard-welcome-banner {
+            background: #fff;
+            border: 1px solid var(--border-light);
+            border-radius: 12px;
+            padding: 1.25rem 1.5rem;
+            margin-bottom: 1.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .dashboard-welcome-title {
+            font-size: 20px;
+            font-weight: 700;
+            color: #1e293b;
+            margin: 0;
+        }
+        .dashboard-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 1.25rem 1.5rem;
+        }
+        .dashboard-table-btn {
+            width: auto !important;
+            height: auto !important;
+            min-height: 32px !important;
+            padding: 5px 10px !important;
+            margin-right: 0 !important;
+            display: inline-flex !important;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            white-space: nowrap;
+            overflow: visible !important;
+            box-shadow: none;
+        }
+        .stock-breakdown-body {
+            padding: 1.25rem 1.5rem;
+        }
+        .stock-row-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 12px 14px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
         }
         .financial-table th {
             background: #f8fafc;
@@ -295,8 +352,70 @@ try {
             gap: 1.5rem;
             margin-bottom: 1.5rem;
         }
+        .grid-dashboard-2 > * {
+            min-width: 0;
+        }
         @media (max-width: 992px) {
-            .grid-dashboard-2 { grid-template-columns: 1fr; }
+            .grid-dashboard-2 {
+                grid-template-columns: 1fr !important;
+                gap: 1rem !important;
+            }
+        }
+        @media (max-width: 768px) {
+            .period-selector {
+                scrollbar-width: none;
+            }
+            .period-selector::-webkit-scrollbar {
+                display: none;
+            }
+            .period-btn {
+                flex: 1 0 auto;
+                text-align: center;
+            }
+            .dashboard-card-header {
+                flex-direction: row !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                padding: 0.95rem 1rem !important;
+            }
+            .financial-table th,
+            .financial-table td,
+            .recent-orders-table th,
+            .recent-orders-table td {
+                padding: 10px 12px !important;
+                font-size: 13px !important;
+            }
+            .financial-table {
+                min-width: 660px !important;
+            }
+            .recent-orders-table {
+                min-width: 500px !important;
+            }
+        }
+        @media (max-width: 576px) {
+            .dashboard-welcome-banner {
+                padding: 0.9rem 1rem;
+                margin-bottom: 1rem;
+            }
+            .dashboard-welcome-title {
+                font-size: 17px;
+            }
+            .stat-card-custom .stat-icon {
+                width: 36px;
+                height: 36px;
+                font-size: 18px;
+                margin-bottom: 0.65rem;
+            }
+            .stat-card-lbl {
+                flex-wrap: wrap;
+                font-size: 12px;
+            }
+            .stock-breakdown-body {
+                padding: 0.9rem 1rem;
+            }
+            .stock-row-item {
+                padding: 10px 12px;
+            }
         }
     </style>
 </head>
@@ -323,12 +442,10 @@ try {
             
             <div class="content-area">
                 <!-- Welcome & Report Banner -->
-                <div style="background: #fff; border: 1px solid var(--border-light); border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div class="dashboard-welcome-banner">
                     <div>
-                        <h1 style="font-size: 20px; font-weight: 700; color: #1e293b; margin: 0;">Liyas International  Overview</h1>
-                      
+                        <h1 class="dashboard-welcome-title">Liyas International Overview</h1>
                     </div>
-    
                 </div>
 
                 <!-- 1. DASHBOARD CARDS -->
@@ -403,15 +520,14 @@ try {
 
                 <!-- 2. ZONE FINANCIAL SUMMARY GRID -->
                 <div class="table-card" style="margin-bottom: 1.5rem;">
-                    <div class="table-header" style="display: flex; justify-content: space-between; align-items: center; padding: 1.25rem 1.5rem;">
+                    <div class="table-header dashboard-card-header">
                         <div>
                             <div class="table-title" style="font-size: 17px; font-weight: 700; color: #0f172a;">
                                 <i class='bx bx-map-pin' style="color: #2563eb;"></i> Zone Financial Summary
                             </div>
-                           
                         </div>
                         <div>
-                            <a href="../zones/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 500;">
+                            <a href="../zones/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 500; white-space: nowrap;">
                                 Manage Zones &rarr;
                             </a>
                         </div>
@@ -476,7 +592,7 @@ try {
                                             <?php endif; ?>
                                         </td>
                                         <td style="text-align: center;">
-                                            <a href="<?= $portalUrl ?>" target="_blank" class="btn-action" style="padding: 4px 10px; background: #e0f2fe; color: #0284c7; border-radius: 6px; text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">
+                                            <a href="<?= $portalUrl ?>" target="_blank" class="btn-action dashboard-table-btn" style="background: #e0f2fe; color: #0284c7; border-radius: 6px; text-decoration: none; font-size: 12px;">
                                                 <i class='bx bx-door-open'></i> Open Portal
                                             </a>
                                         </td>
@@ -502,12 +618,12 @@ try {
                 <div class="grid-dashboard-2">
                     <!-- Recent Orders Table -->
                     <div class="table-card">
-                        <div class="table-header" style="display: flex; justify-content: space-between; align-items: center; padding: 1.25rem 1.5rem;">
+                        <div class="table-header dashboard-card-header">
                             <div class="table-title" style="font-size: 16px; font-weight: 600;">Recent Orders</div>
-                            <a href="../orders/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none;">View All Orders &rarr;</a>
+                            <a href="../orders/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none; white-space: nowrap;">View All Orders &rarr;</a>
                         </div>
                         <div class="table-responsive-wrapper">
-                            <table>
+                            <table class="recent-orders-table">
                                 <thead>
                                     <tr>
                                         <th>Order #</th>
@@ -547,7 +663,7 @@ try {
                                                 </span>
                                             </td>
                                             <td>
-                                                <a href="../orders/view.php?id=<?= $ord['order_id'] ?>" class="btn-action" style="padding: 4px 8px; background: #f1f5f9; color: #334155; border-radius: 6px; text-decoration: none; font-size: 12px;">
+                                                <a href="../orders/view.php?id=<?= $ord['order_id'] ?>" class="btn-action dashboard-table-btn" style="background: #f1f5f9; color: #334155; border-radius: 6px; text-decoration: none; font-size: 12px;" title="View Order">
                                                     <i class='bx bx-show'></i>
                                                 </a>
                                             </td>
@@ -561,13 +677,13 @@ try {
 
                     <!-- Warehouse Stock Breakdown Card -->
                     <div class="table-card">
-                        <div class="table-header" style="display: flex; justify-content: space-between; align-items: center; padding: 1.25rem 1.5rem;">
+                        <div class="table-header dashboard-card-header">
                             <div class="table-title" style="font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
                                 <i class='bx bx-box' style="color: #2563eb;"></i> Stock Breakdown
                             </div>
-                            <a href="../products/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 500;">Manage &rarr;</a>
+                            <a href="../products/index.php" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 500; white-space: nowrap;">Manage &rarr;</a>
                         </div>
-                        <div style="padding: 1.25rem 1.5rem;">
+                        <div class="stock-breakdown-body">
                             <?php if (empty($prod_stocks)): ?>
                                 <div style="text-align: center; padding: 2rem 1rem; color: #64748b; font-size: 13px;">
                                     <i class='bx bx-box' style="font-size: 32px; color: #94a3b8; display: block; margin-bottom: 6px;"></i>
@@ -597,14 +713,14 @@ try {
                                         $stock = (int)(isset($ps['case_stock']) && $ps['case_stock'] !== '' ? $ps['case_stock'] : ($ps['stock'] ?? 0));
                                         $totalStockSum += $stock;
                                     ?>
-                                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
-                                        <div style="display: flex; align-items: center; gap: 10px;">
-                                            <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: <?= ($stock >= 20 ? '#10b981' : ($stock > 0 ? '#f59e0b' : '#ef4444')) ?>;"></span>
-                                            <span style="font-size: 15px; font-weight: 600; color: #0f172a;">
+                                    <div class="stock-row-item">
+                                        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                                            <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: <?= ($stock >= 20 ? '#10b981' : ($stock > 0 ? '#f59e0b' : '#ef4444')) ?>;"></span>
+                                            <span style="font-size: 14px; font-weight: 600; color: #0f172a;">
                                                 <?= htmlspecialchars($displayLabel) ?> - <?= number_format($stock) ?> cases
                                             </span>
                                         </div>
-                                        <div>
+                                        <div style="flex-shrink: 0;">
                                             <?php if ($stock >= 20): ?>
                                                 <span style="font-size: 12px; font-weight: 600; color: #059669; background: #d1fae5; padding: 3px 8px; border-radius: 12px;">In Stock</span>
                                             <?php elseif ($stock > 0): ?>

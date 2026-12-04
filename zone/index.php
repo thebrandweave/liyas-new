@@ -198,6 +198,7 @@ if (!function_exists('attachPriorDues')) {
 // 1. Unread notifications for this zone (Optimized query without correlated subqueries)
 $unread_stmt = $pdo->prepare("
     SELECT o.*, p.product_name, p.name as fallback_name,
+           r.payment_type as receipt_pay_type, r.notes as receipt_notes, r.bill_number,
            COALESCE(o.vehicle_id, (SELECT vl.vehicle_id FROM vehicle_loads vl WHERE vl.order_id = o.order_id AND vl.is_active = 1 LIMIT 1)) AS resolved_vehicle_id,
            veh.vehicle_number AS assigned_vehicle_number,
            veh.vehicle_name AS assigned_vehicle_name,
@@ -207,6 +208,7 @@ $unread_stmt = $pdo->prepare("
             WHERE oi2.order_id = o.order_id) AS items_summary
     FROM orders o
     LEFT JOIN products p ON o.product_id = p.product_id
+    LEFT JOIN receipts r ON o.order_id = r.order_id
     LEFT JOIN vehicles veh ON veh.id = o.vehicle_id
     WHERE o.zone_id = ? AND o.is_zone_read = 0 AND o.status != 'cancelled'
     ORDER BY o.created_at DESC
@@ -412,6 +414,7 @@ $orders_stmt = $pdo->prepare("
         r.credited_amount as receipt_credit,
         r.due_amount as receipt_due,
         r.payment_type as receipt_pay_type,
+        r.notes as receipt_notes,
         o.vehicle_id AS resolved_vehicle_id,
         veh.vehicle_number AS assigned_vehicle_number,
         veh.vehicle_name AS assigned_vehicle_name,
@@ -1914,6 +1917,98 @@ if (!function_exists('buildWhatsAppLink')) {
             transform: translateY(-1px);
         }
 
+        /* Due Clearance Card Styling */
+        .order-card.due-clearance-card {
+            background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%);
+            border: 1.5px solid #6ee7b7;
+            border-top: 4px solid #059669;
+            box-shadow: 0 8px 22px -8px rgba(5, 150, 105, 0.20), 0 2px 6px rgba(15, 23, 42, 0.04);
+        }
+
+        .order-card.due-clearance-card:hover {
+            border-color: #34d399;
+            box-shadow: 0 12px 28px -8px rgba(5, 150, 105, 0.28);
+        }
+
+        .due-clearance-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: linear-gradient(135deg, #059669 0%, #047857 100%);
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 800;
+            padding: 3px 9px;
+            border-radius: 999px;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25);
+        }
+
+        .due-clearance-summary-box {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            background: rgba(255, 255, 255, 0.94);
+            border: 1px solid #a7f3d0;
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
+        @media (max-width: 480px) {
+            .due-clearance-summary-box {
+                grid-template-columns: 1fr;
+                gap: 6px;
+            }
+        }
+
+        .due-metric-item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding-right: 8px;
+            border-right: 1px solid #e2e8f0;
+        }
+
+        .due-metric-item:last-child {
+            border-right: none;
+            padding-right: 0;
+        }
+
+        @media (max-width: 480px) {
+            .due-metric-item {
+                flex-direction: row;
+                justify-content: space-between;
+                align-items: center;
+                border-right: none;
+                border-bottom: 1px dashed #e2e8f0;
+                padding-right: 0;
+                padding-bottom: 5px;
+            }
+            .due-metric-item:last-child {
+                border-bottom: none;
+                padding-bottom: 0;
+            }
+        }
+
+        .due-metric-lbl {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748b;
+        }
+
+        .due-metric-val {
+            font-size: 14px;
+            font-weight: 800;
+            color: #0f172a;
+        }
+
+        .order-card.due-clearance-card .order-card-body {
+            grid-template-columns: 1fr;
+        }
+
         /* Card Top Header */
         .order-card-header {
             display: flex;
@@ -2084,7 +2179,7 @@ if (!function_exists('buildWhatsAppLink')) {
             background: #f8fafc;
             border: 1px solid var(--border-color);
             border-radius: var(--radius-md);
-            padding: 10px 14px;
+            padding: 1px 14px;
             display: flex;
             flex-direction: column;
             justify-content: center;
@@ -2403,6 +2498,12 @@ if (!function_exists('buildWhatsAppLink')) {
         .mobile-bottom-bar {
             display: none;
         }
+        .action-btn-group {
+            display: inline-flex;
+            flex-direction: row;
+            flex-wrap: nowrap;
+            gap: 8px;
+        }
         @media (max-width: 768px) {
     .order-actions-bar {
         display: flex;
@@ -2411,44 +2512,44 @@ if (!function_exists('buildWhatsAppLink')) {
         width: 100%;
     }
 
-    /* Keep the action buttons well-spaced */
+    /* Keep all 3 action buttons on a single line */
     .action-btn-group {
         display: flex;
         flex-direction: row;
+        flex-wrap: nowrap;
         gap: 6px;
         width: 100%;
-        flex-wrap: wrap;
     }
 
-    /* Distribute space evenly across the buttons */
+    /* Distribute space evenly across the 3 buttons */
     .action-btn-group .btn-card-action {
-        flex: 1 1 calc(25% - 6px);
-        min-width: 65px;
+        flex: 1 1 0;
+        min-width: 0;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        padding: 8px 4px;
+        gap: 4px;
+        padding: 8px 6px;
         font-size: 12.5px;
         white-space: nowrap;
         text-align: center;
     }
 
     .action-btn-group .btn-card-action i {
-        margin-right: 4px;
-    }
-
-    @media (max-width: 480px) {
-        .action-btn-group .btn-card-action {
-            flex: 1 1 calc(50% - 6px);
-            padding: 8px 6px;
-            font-size: 12px;
-        }
+        margin-right: 0;
+        flex-shrink: 0;
     }
 
     /* Make the dropdown take full width underneath */
     .status-select-form,
     .status-picker {
         width: 100%;
+    }
+}
+@media (max-width: 480px) {
+    .action-btn-group .btn-card-action {
+        padding: 8px 4px;
+        font-size: 12px;
     }
 }
 @media (max-width: 768px) {
@@ -2625,8 +2726,15 @@ if (!function_exists('buildWhatsAppLink')) {
                     $nOrdNum = $notif['order_number'] ?: ('#' . $nOrdId);
                     $nPhone = $notif['phone'] ?? '';
                     $nHasNoProducts = empty($notif['items_summary']) && (empty($notif['product_id']) || (int)$notif['product_id'] <= 0);
-                    $nSummary = !empty($notif['items_summary']) ? $notif['items_summary'] : (!$nHasNoProducts ? ($nProd . ' &times; ' . $nQty . ' Cases') : 'No products selected (Line Sale)');
-                    $waLink = buildWhatsAppLink($nPhone, $nShop, $nOrdNum, $nAmt, $notif['items_summary'] ?? '');
+                    $nIsDueClearance = (
+                        stripos($notif['receipt_pay_type'] ?? '', 'Due Clearance') !== false
+                        || stripos($notif['receipt_notes'] ?? '', 'Due Clearance') !== false
+                        || ($nHasNoProducts && $nQty === 0 && (float)$notif['total_amount'] > 0 && !empty($notif['bill_number']))
+                    );
+                    $nSummary = !empty($notif['items_summary'])
+                        ? $notif['items_summary']
+                        : (!$nHasNoProducts ? ($nProd . ' × ' . $nQty . ' Cases') : ($nIsDueClearance ? 'Due Clearance' : 'No products selected (Line Sale)'));
+                    $waLink = buildWhatsAppLink($nPhone, $nShop, $nOrdNum, $nAmt, $nIsDueClearance ? 'Due Clearance' : ($notif['items_summary'] ?? ''));
                 ?>
                 <div class="notif-item" id="notif-card-<?= $nOrdId ?>">
                     <div>
@@ -3135,18 +3243,42 @@ if (!function_exists('buildWhatsAppLink')) {
                     $loc = htmlspecialchars($order['location'] ?: 'Area / Shop');
                     $prod = htmlspecialchars($order['product_name'] ?: ($order['fallback_name'] ?: 'Liyas Mineral Water'));
                     $hasNoProducts = empty($order['items_summary']) && (empty($order['product_id']) || (int)$order['product_id'] <= 0);
-                    $itemsSummary = !empty($order['items_summary']) ? htmlspecialchars($order['items_summary']) : (!$hasNoProducts ? $prod : 'No products selected (Line Sale)');
                     $qty = (int)$order['quantity'];
                     $amount = formatCurrency($order['total_amount']);
                     $status = strtolower($order['status']);
                     $phone = $order['phone'] ?? '';
                     $hasReceipt = !empty($order['bill_number']);
+                    $isDueClearance = (
+                        stripos($order['receipt_pay_type'] ?? '', 'Due Clearance') !== false
+                        || stripos($order['receipt_notes'] ?? '', 'Due Clearance') !== false
+                        || ($hasNoProducts && $qty === 0 && (float)$order['total_amount'] > 0 && $hasReceipt)
+                    );
+                    $rawNotes = (string)($order['receipt_notes'] ?? '');
+                    $clearedEarlierAmt = 0.0;
+                    $clearedEarlierMode = 'Cash';
+                    if (!$isDueClearance && $rawNotes !== '' && preg_match('/(?:Cleared|Collected)\s*(?:Rs\.|₹)?\s*([0-9,]+(?:\.[0-9]+)?)\s*earlier(?:\s+shop)?\s+due\s*\(([^)]+)\)/iu', $rawNotes, $mClr)) {
+                        $clearedEarlierAmt = (float)str_replace(',', '', $mClr[1]);
+                        $clearedEarlierMode = (stripos($mClr[2], 'upi') !== false || stripos($mClr[2], 'online') !== false) ? 'UPI' : 'Cash';
+                    }
+                    $notePriorSnapshot = 0.0;
+                    if ($rawNotes !== '' && preg_match('/Prior\s+Due:\s*(?:Rs\.|₹)?\s*([0-9,]+(?:\.[0-9]+)?)/iu', $rawNotes, $mPriorSnap)) {
+                        $notePriorSnapshot = (float)str_replace(',', '', $mPriorSnap[1]);
+                    }
+                    $shopRemainingDue = null;
+                    $hasDueSummary = ($isDueClearance || $clearedEarlierAmt > 0);
+                    if ($hasDueSummary) {
+                        $shopDueInfo = getShopPendingDueDetails($pdo, $order['shop_name'] ?: ($order['customer_name'] ?? ''), $phone, $ordId);
+                        $shopRemainingDue = (float)($shopDueInfo['total_due'] ?? 0) + (float)($order['receipt_due'] ?? 0);
+                    }
+                    $itemsSummary = !empty($order['items_summary'])
+                        ? htmlspecialchars($order['items_summary'])
+                        : (!$hasNoProducts ? $prod : ($isDueClearance ? 'Due Clearance' : 'No products selected (Line Sale)'));
                     $mapsUrl = "https://www.google.com/maps/search/?api=1&query=" . urlencode($loc . ' ' . $zone_name);
-                    $waLink = buildWhatsAppLink($phone, $shop, $ordNum, $amount, $itemsSummary);
+                    $waLink = buildWhatsAppLink($phone, $shop, $ordNum, $amount, $isDueClearance ? 'Due Clearance' : $itemsSummary);
                     $createdDate = date('d M Y, h:i A', strtotime($order['created_at']));
-                    $searchData = strtolower($shop . ' ' . $ordNum . ' ' . $loc . ' ' . $phone . ' ' . ($order['bill_number'] ?? ''));
+                    $searchData = strtolower($shop . ' ' . $ordNum . ' ' . $loc . ' ' . $phone . ' ' . ($order['bill_number'] ?? '') . ($hasDueSummary ? ' due clearance' : ''));
                 ?>
-                <article class="order-card" data-search="<?= htmlspecialchars($searchData) ?>">
+                <article class="order-card <?= $isDueClearance ? 'due-clearance-card' : '' ?>" data-search="<?= htmlspecialchars($searchData) ?>">
                     <!-- Card Header -->
                     <div class="order-card-header">
                         <div>
@@ -3156,6 +3288,16 @@ if (!function_exists('buildWhatsAppLink')) {
                                     <i class='bx bx-copy-alt' style="font-size: 12px;"></i>
                                     <?= htmlspecialchars($ordNum) ?>
                                 </span>
+                                <?php if ($isDueClearance): ?>
+                                    <span class="due-clearance-chip" title="Prior customer due cleared">
+                                        <i class='bx bx-check-shield' style="font-size: 12px;"></i> Due Clearance
+                                    </span>
+                                    <?php if ($hasReceipt): ?>
+                                        <span class="bill-number-badge" style="font-size: 11px;">
+                                            <i class='bx bx-check'></i> Bill: <?= htmlspecialchars($order['bill_number']) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                <?php endif; ?>
                                 <?php if (!empty($order['is_reorder'])): ?>
                                     <span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 6px; letter-spacing: 0.02em;" title="<?= !empty($order['parent_order_id']) ? 'Reordered from Order #' . $order['parent_order_id'] : 'Reorder' ?>">
                                         🔁 REORDER
@@ -3192,7 +3334,7 @@ if (!function_exists('buildWhatsAppLink')) {
                                         <i class='bx bxs-bell-ring'></i> New
                                     </span>
                                 <?php endif; ?>
-                                <?php if ((float)($order['prior_due_amount'] ?? 0) > 0): ?>
+                                <?php if (!$hasDueSummary && (float)($order['prior_due_amount'] ?? 0) > 0): ?>
                                     <span class="badge-prior-due-alert" title="Shop has prior pending due from earlier deliveries">
                                         <i class='bx bxs-error-circle'></i> Prior Due: <?= formatCurrency($order['prior_due_amount']) ?>
                                     </span>
@@ -3210,32 +3352,43 @@ if (!function_exists('buildWhatsAppLink')) {
                         </div>
                     </div>
 
+                    <?php
+                    ob_start();
+                    ?>
+                    <!-- <div class="contact-actions-row" <?= $hasDueSummary ? 'style="grid-column: 1 / -1; margin-top: 0;"' : '' ?>>
+                        <a href="<?= $mapsUrl ?>" target="_blank" class="action-chip-link chip-map" title="Open Map Navigation">
+                            <i class='bx bx-map-pin'></i> <?= $loc ?>
+                        </a>
+
+                        <?php if (!empty($phone)): ?>
+                            <a href="tel:<?= htmlspecialchars($phone) ?>" class="action-chip-link chip-call" title="Call Customer">
+                                <i class='bx bx-phone'></i>
+                            </a>
+
+                            <?php if (!empty($waLink)): ?>
+                                <a href="<?= $waLink ?>" target="_blank" class="action-chip-link chip-whatsapp" title="Send WhatsApp">
+                                    <i class='bx bxl-whatsapp'></i>
+                                </a>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </div> -->
+                    <?php
+                    $contactActionsHtml = ob_get_clean();
+                    ?>
+
                     <!-- Card Body -->
                     <div class="order-card-body">
+                        <?php if (!$isDueClearance): ?>
                         <!-- Left Details: Product & Contacts -->
-                        <div class="contact-box">
+                        <div class="contact-box" <?= $hasDueSummary ? 'style="justify-content: center;"' : '' ?>>
                             <div class="product-highlight">
                                 <span><?= $itemsSummary ?></span>
                                 <span class="qty-pill"><?= $qty ?> Cases</span>
                             </div>
 
-                            <div class="contact-actions-row">
-                                <a href="<?= $mapsUrl ?>" target="_blank" class="action-chip-link chip-map" title="Open Map Navigation">
-                                    <i class='bx bx-map-pin'></i> <?= $loc ?>
-                                </a>
-
-                                <?php if (!empty($phone)): ?>
-                                    <a href="tel:<?= htmlspecialchars($phone) ?>" class="action-chip-link chip-call" title="Call Customer">
-                                        <i class='bx bx-phone'></i>
-                                    </a>
-
-                                    <?php if (!empty($waLink)): ?>
-                                        <a href="<?= $waLink ?>" target="_blank" class="action-chip-link chip-whatsapp" title="Send WhatsApp">
-                                            <i class='bx bxl-whatsapp'></i>
-                                        </a>
-                                    <?php endif; ?>
-                                <?php endif; ?>
-                            </div>
+                            <?php if (!$hasDueSummary): ?>
+                                <?= $contactActionsHtml ?>
+                            <?php endif; ?>
                         </div>
 
                         <!-- Right Details: Pricing & Bill status -->
@@ -3266,13 +3419,13 @@ if (!function_exists('buildWhatsAppLink')) {
                                         <span class="credit-badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px;">UPI: <?= formatCurrency($ordReceiptCredit) ?></span>
                                     <?php endif; ?>
                                     <?php if ($ordReceiptDue > 0): ?>
-                                        <span class="due-badge" title="Bill Due: <?= formatCurrency($ordReceiptDue) ?><?= ($ordPriorDue > 0) ? ' (Plus shop prior due: ' . formatCurrency($ordPriorDue) . ')' : '' ?>">
+                                        <span class="due-badge" title="Bill Due: <?= formatCurrency($ordReceiptDue) ?><?= ($ordPriorDue > 0 && !$hasDueSummary) ? ' (Plus shop prior due: ' . formatCurrency($ordPriorDue) . ')' : '' ?>">
                                             <i class='bx bx-error-circle'></i> Credit: <?= formatCurrency($ordReceiptDue) ?>
-                                            <?php if ($ordPriorDue > 0): ?>
+                                            <?php if ($ordPriorDue > 0 && !$hasDueSummary): ?>
                                                 <span style="font-size: 10px; font-weight: 600; opacity: 0.95;">(+<?= formatCurrency($ordPriorDue) ?> prior)</span>
                                             <?php endif; ?>
                                         </span>
-                                    <?php elseif ($ordPriorDue > 0): ?>
+                                    <?php elseif ($ordPriorDue > 0 && !$hasDueSummary): ?>
                                         <span style="font-size: 11px; color: #b91c1c; background: #fff1f2; border: 1px solid #fecdd3; padding: 2px 6px; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" title="This bill is settled. Shop has separate prior due of <?= formatCurrency($ordPriorDue) ?>">
                                             <i class='bx bx-time-five'></i> Prior Credit: <?= formatCurrency($ordPriorDue) ?>
                                         </span>
@@ -3294,6 +3447,45 @@ if (!function_exists('buildWhatsAppLink')) {
                                 <?php endif; ?>
                             </div>
                         </div>
+                        <?php endif; ?>
+
+                        <?php if ($hasDueSummary): 
+                            if ($isDueClearance) {
+                                $dcCash = (float)($order['receipt_cash'] ?? 0);
+                                $dcUpi  = (float)($order['receipt_credit'] ?? 0);
+                                $dcIsUpi = ($dcUpi > 0 && $dcCash <= 0) || (stripos($order['receipt_pay_type'] ?? '', 'UPI') !== false || stripos($order['receipt_pay_type'] ?? '', 'Online') !== false);
+                                $dcModeText = ($dcCash > 0 && $dcUpi > 0) ? 'Cash + UPI' : ($dcIsUpi ? 'UPI' : 'Cash');
+                                $dcClearedVal = (float)$order['total_amount'];
+                            } else {
+                                $dcModeText = $clearedEarlierMode;
+                                $dcClearedVal = $clearedEarlierAmt;
+                            }
+                            $dcRemVal = (float)($shopRemainingDue ?? 0);
+                            $dcPriorVal = ($notePriorSnapshot > 0) ? $notePriorSnapshot : ($dcClearedVal + $dcRemVal);
+                        ?>
+                            <div class="due-clearance-summary-box" style="grid-column: 1 / -1;">
+                                <div class="due-metric-item">
+                                    <span class="due-metric-lbl">Prior Due</span>
+                                    <span class="due-metric-val" style="color: #0f172a;">
+                                        <?= formatCurrency($dcPriorVal) ?>
+                                    </span>
+                                </div>
+                                <div class="due-metric-item">
+                                    <span class="due-metric-lbl">Cleared (<?= htmlspecialchars($dcModeText) ?>)</span>
+                                    <span class="due-metric-val" style="color: <?= $dcModeText === 'UPI' ? '#2563eb' : '#047857' ?>;">
+                                        <?= formatCurrency($dcClearedVal) ?>
+                                    </span>
+                                </div>
+                                <div class="due-metric-item">
+                                    <span class="due-metric-lbl">Credit / Due</span>
+                                    <span class="due-metric-val" style="color: <?= $dcRemVal > 0 ? '#dc2626' : '#059669' ?>;">
+                                        <?= $dcRemVal > 0 ? formatCurrency($dcRemVal) : '₹0.00 (Settled)' ?>
+                                    </span>
+                                </div>
+                            </div>
+
+                            <?= $contactActionsHtml ?>
+                        <?php endif; ?>
                     </div>
 
                     <!-- Touch Actions Bar -->
@@ -3317,10 +3509,7 @@ if (!function_exists('buildWhatsAppLink')) {
             <span>Details</span>
         </a>
 
-        <a href="<?= zone_url($zone_slug, 'edit-order', ['id' => $ordId]) ?>" class="btn-card-action btn-discount-tag" title="Edit Discount">
-            <i class='bx bx-purchase-tag'></i> 
-            <span>Discount</span>
-        </a>
+      
 
         <a href="<?= zone_url($zone_slug, 'generate-receipt', ['reorder_id' => $ordId]) ?>" class="btn-card-action btn-card-reorder" title="Place Reorder for <?= htmlspecialchars($shop) ?>">
             <i class='bx bx-refresh'></i> 

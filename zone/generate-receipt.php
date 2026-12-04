@@ -385,7 +385,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
             if ($effective_due_mode === 'upi' || $effective_due_mode === 'online') {
                 $cash_amount = 0.00;
                 $credited_amount = $effective_cleared_due;
-                $payment_type = 'Due Clearance - Online';
+                $payment_type = 'Due Clearance - UPI';
             } else {
                 $cash_amount = $effective_cleared_due;
                 $credited_amount = 0.00;
@@ -849,7 +849,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                 // Generate Bill Number
                 $bill_number = generateBillNumber($pdo);
 
-                // Handle clearance of prior pending dues if selected
+                // Handle clearance of prior pending dues if selected (across all zones matching check_prior_due)
+                $priorDueBeforeClear = 0.0;
+                if ($effective_cleared_due > 0) {
+                    $preDueInfo = getShopPendingDueDetails($pdo, $shop_name, $phone, $order_id, null);
+                    $priorDueBeforeClear = (float)($preDueInfo['total_due'] ?? 0);
+                }
+
                 $settleResult = null;
                 if ($collect_prior_due && $prior_due_amount > 0) {
                     $settleResult = settleShopPriorDuesFifo(
@@ -860,7 +866,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                         $prior_due_mode,
                         "Cleared on Bill #{$bill_number} (Order #{$order_number})",
                         $order_id,
-                        $zone_id
+                        null
                     );
                 }
 
@@ -873,9 +879,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                     } catch (Exception $e) {}
                 }
 
+                $remainingDueAfterClear = max(0.0, $priorDueBeforeClear - $effective_cleared_due);
+
                 $receipt_notes = trim($_POST['receipt_notes'] ?? '');
                 if ($is_due_collection_only) {
-                    $modeLabel = ($prior_due_mode === 'upi' || $prior_due_mode === 'online') ? 'Online Payment' : 'Cash';
+                    $modeLabel = ($prior_due_mode === 'upi' || $prior_due_mode === 'online') ? 'UPI' : 'Cash';
                     $clearedSummary = "Due Clearance Receipt: Cleared Rs. " . number_format($effective_cleared_due, 2) . " earlier due ({$modeLabel})";
                     if (!empty($settleResult['cleared_receipts'])) {
                         $realBills = [];
@@ -888,6 +896,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                         if (!empty($realBills)) {
                             $clearedSummary .= " from " . implode(', ', $realBills);
                         }
+                    }
+                    if ($priorDueBeforeClear > 0) {
+                        $clearedSummary .= " | Prior Due: Rs. " . number_format($priorDueBeforeClear, 2) . " | Remaining Due: Rs. " . number_format($remainingDueAfterClear, 2);
                     }
                     $receipt_notes = !empty($receipt_notes) ? ($clearedSummary . " | " . $receipt_notes) : $clearedSummary;
                 } else {
@@ -902,8 +913,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                             }
                         }
                         $fromClause = !empty($realBills) ? (" from " . implode(', ', $realBills)) : "";
-                        $modeLabel = ($prior_due_mode === 'upi') ? 'Online Payment' : 'Cash';
+                        $modeLabel = ($prior_due_mode === 'upi' || $prior_due_mode === 'online') ? 'UPI' : 'Cash';
                         $clearedSummary = "Cleared Rs. " . number_format($settleResult['total_cleared'], 2) . " earlier due ({$modeLabel})" . $fromClause;
+                        if ($priorDueBeforeClear > 0) {
+                            $clearedSummary .= " | Prior Due: Rs. " . number_format($priorDueBeforeClear, 2) . " | Remaining Due: Rs. " . number_format($remainingDueAfterClear, 2);
+                        }
                         $receipt_notes = !empty($receipt_notes) ? ($receipt_notes . " | " . $clearedSummary) : $clearedSummary;
                     }
 
@@ -912,7 +926,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
                             $cNote = "Includes ₹" . number_format($manual_prior_due, 2) . " earlier balance carried forward" . ($manual_prior_due_notes ? " ({$manual_prior_due_notes})" : "");
                             $receipt_notes = !empty($receipt_notes) ? ($receipt_notes . " | " . $cNote) : $cNote;
                         } elseif ($manual_prior_due_action === 'collect_now') {
-                            $mModeLabel = ($manual_prior_due_mode === 'upi') ? 'Online Payment' : 'Cash';
+                            $mModeLabel = ($manual_prior_due_mode === 'upi' || $manual_prior_due_mode === 'online') ? 'UPI' : 'Cash';
                             $cNote = "Collected ₹" . number_format($manual_prior_due, 2) . " earlier shop due ({$mModeLabel})" . ($manual_prior_due_notes ? " ({$manual_prior_due_notes})" : "");
                             $receipt_notes = !empty($receipt_notes) ? ($receipt_notes . " | " . $cNote) : $cNote;
                         }
@@ -990,6 +1004,34 @@ $priorDues = getShopPendingDueDetails($pdo, $def_shop ?: $def_customer, $def_pho
 // Load registered shops for autocomplete & searchable dropdown (prioritize current zone first, then all shops)
 $zoneShopsList = [];
 try {
+    // Aggregate all unpaid order receipt dues across shops in 1 fast query (matching getShopPendingDueDetails)
+    $orderDueByShopName = [];
+    try {
+        $dueAggRows = $pdo->query("
+            SELECT 
+                TRIM(LOWER(o.shop_name)) AS sname,
+                TRIM(LOWER(o.customer_name)) AS cname,
+                SUM(r.due_amount) AS total_receipt_due
+            FROM receipts r
+            JOIN orders o ON r.order_id = o.order_id
+            WHERE r.due_amount > 0
+              AND o.status != 'cancelled'
+            GROUP BY TRIM(LOWER(o.shop_name)), TRIM(LOWER(o.customer_name))
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        foreach ($dueAggRows as $dar) {
+            $amt = (float)($dar['total_receipt_due'] ?? 0);
+            if ($amt <= 0) continue;
+            $sn = trim($dar['sname'] ?? '');
+            $cn = trim($dar['cname'] ?? '');
+            if ($sn !== '') {
+                $orderDueByShopName[$sn] = ($orderDueByShopName[$sn] ?? 0.0) + $amt;
+            }
+            if ($cn !== '' && $cn !== $sn) {
+                $orderDueByShopName[$cn] = ($orderDueByShopName[$cn] ?? 0.0) + $amt;
+            }
+        }
+    } catch (Exception $e) {}
+
     $seenShops = [];
     $shSql = (!empty($zone_id)) 
         ? "SELECT id, shop_name, location, phone, zone_id, vehicle_id, pending_amount FROM shops ORDER BY (CASE WHEN zone_id = ? THEN 0 ELSE 1 END), shop_name ASC"
@@ -1003,6 +1045,8 @@ try {
             $k = strtolower($sName);
             if (!isset($seenShops[$k])) {
                 $seenShops[$k] = true;
+                $shopMasterDue = (float)($rs['pending_amount'] ?? 0);
+                $shopOrderDue  = (float)($orderDueByShopName[$k] ?? 0);
                 $zoneShopsList[] = [
                     'id'             => (int)$rs['id'],
                     'shop_name'      => $sName,
@@ -1010,7 +1054,7 @@ try {
                     'phone'          => trim($rs['phone'] ?? ''),
                     'zone_id'        => (int)($rs['zone_id'] ?? 0),
                     'vehicle_id'     => (int)($rs['vehicle_id'] ?? 0),
-                    'pending_amount' => (float)($rs['pending_amount'] ?? 0)
+                    'pending_amount' => $shopMasterDue + $shopOrderDue
                 ];
             }
         }
@@ -1030,12 +1074,13 @@ try {
             if (!isset($seenShops[$k])) {
                 $seenShops[$k] = true;
                 $zoneShopsList[] = [
-                    'id'         => 0,
-                    'shop_name'  => $sName,
-                    'location'   => trim($ros['location'] ?? ''),
-                    'phone'      => trim($ros['phone'] ?? ''),
-                    'zone_id'    => (int)($ros['zone_id'] ?? 0),
-                    'vehicle_id' => (int)($ros['vehicle_id'] ?? 0)
+                    'id'             => 0,
+                    'shop_name'      => $sName,
+                    'location'       => trim($ros['location'] ?? ''),
+                    'phone'          => trim($ros['phone'] ?? ''),
+                    'zone_id'        => (int)($ros['zone_id'] ?? 0),
+                    'vehicle_id'     => (int)($ros['vehicle_id'] ?? 0),
+                    'pending_amount' => (float)($orderDueByShopName[$k] ?? 0)
                 ];
             }
         }
@@ -4245,7 +4290,7 @@ $grid_products = array_values($grid_products);
                 due_amount: isDueOnly ? 0 : dueVal,
                 prior_due_amount: totalPriorCleared,
                 prior_due_mode: priorDueMode,
-                payment_type: isDueOnly ? ('Due Clearance - ' + (priorDueMode === 'cash' ? 'Cash' : 'Online Payment')) : ((cashVal > 0 && creditVal > 0) ? 'Cash + Credited' : (cashVal > 0 ? 'Cash' : (creditVal > 0 ? 'Credited' : 'Pending'))),
+                payment_type: isDueOnly ? ('Due Clearance - ' + (priorDueMode === 'cash' ? 'Cash' : 'UPI')) : ((cashVal > 0 && creditVal > 0) ? 'Cash + UPI' : (cashVal > 0 ? 'Cash' : (creditVal > 0 ? 'UPI' : 'Credit'))),
                 company_gstin: zoneInfo.company_gstin || '29AAOCP8622L1ZM',
                 company_phone: zoneInfo.company_phone || '+91 63663 78967',
                 company_website: zoneInfo.company_website || 'liyasinternational.com',

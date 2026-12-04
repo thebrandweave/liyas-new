@@ -24,6 +24,7 @@ $stmt = $pdo->prepare("
         r.credited_amount as receipt_credit,
         r.due_amount as receipt_due,
         r.payment_type as receipt_pay_type,
+        r.notes as receipt_notes,
         r.created_at as receipt_date,
         o.vehicle_id AS resolved_vehicle_id,
         veh.vehicle_number AS assigned_vehicle_number,
@@ -64,7 +65,7 @@ if ((int)$order['is_zone_read'] === 0) {
 
 $shopName = $order['shop_name'] ?: ($order['customer_name'] ?: 'Customer');
 $rewardInfo = getShopRewardInfo($pdo, $shopName);
-$priorDues = getShopPendingDueDetails($pdo, $shopName, $order['phone'] ?? '', $order_id, $zone_id);
+$priorDues = getShopPendingDueDetails($pdo, $shopName, $order['phone'] ?? '', $order_id, null);
 
 $msg = '';
 $error_msg = '';
@@ -107,7 +108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['settle_prior_due'])) 
         if (!empty($clearNotes)) {
             $refNote .= " - Note: " . $clearNotes;
         }
-        $settleRes = settleShopPriorDuesFifo($pdo, $shopName, $order['phone'] ?? '', $clearAmount, $clearMode, $refNote, $order_id, $zone_id);
+        $settleRes = settleShopPriorDuesFifo($pdo, $shopName, $order['phone'] ?? '', $clearAmount, $clearMode, $refNote, $order_id, null);
         if (!empty($settleRes['success'])) {
             $_SESSION['zone_order_flash'] = [
                 'msg' => "Successfully cleared ₹" . number_format($settleRes['total_cleared'], 2) . " of earlier dues via " . ucfirst($clearMode) . "! Remaining prior due: ₹" . number_format($settleRes['remaining_balance'], 2),
@@ -157,7 +158,23 @@ if ($itemsBaseTotal <= 0 && (float)$order['total_amount'] > 0) {
     $itemsBaseTotal = (float)$order['total_amount'] + (float)$order['discount'];
 }
 $baseAmount = $itemsBaseTotal;
-$prodDisplayName = !empty($itemsListStr) ? implode(', ', $itemsListStr) : ($order['product_name'] ?: ($order['fallback_product_name'] ?: 'Liyas Mineral Water'));
+$isDueClearance = (
+    stripos($order['receipt_pay_type'] ?? '', 'Due Clearance') !== false
+    || stripos($order['receipt_notes'] ?? '', 'Due Clearance') !== false
+    || (empty($order_items) && (int)$order['quantity'] === 0 && (float)$order['total_amount'] > 0 && !empty($order['bill_number']))
+);
+$rawOrdNotes = (string)($order['receipt_notes'] ?? '');
+$ordClearedEarlierAmt = 0.0;
+$ordClearedEarlierMode = 'Cash';
+if (!$isDueClearance && $rawOrdNotes !== '' && preg_match('/(?:Cleared|Collected)\s*(?:Rs\.|₹)?\s*([0-9,]+(?:\.[0-9]+)?)\s*earlier(?:\s+shop)?\s+due\s*\(([^)]+)\)/iu', $rawOrdNotes, $mOrdClr)) {
+    $ordClearedEarlierAmt = (float)str_replace(',', '', $mOrdClr[1]);
+    $ordClearedEarlierMode = (stripos($mOrdClr[2], 'upi') !== false || stripos($mOrdClr[2], 'online') !== false) ? 'UPI' : 'Cash';
+}
+$ordNotePriorSnapshot = 0.0;
+if ($rawOrdNotes !== '' && preg_match('/Prior\s+Due:\s*(?:Rs\.|₹)?\s*([0-9,]+(?:\.[0-9]+)?)/iu', $rawOrdNotes, $mOrdPriorSnap)) {
+    $ordNotePriorSnapshot = (float)str_replace(',', '', $mOrdPriorSnap[1]);
+}
+$prodDisplayName = !empty($itemsListStr) ? implode(', ', $itemsListStr) : ($isDueClearance ? 'Due Clearance' : ($order['product_name'] ?: ($order['fallback_product_name'] ?: 'Liyas Mineral Water')));
 $currentStatus = strtolower($order['status']);
 
 // Helper for WhatsApp
@@ -816,86 +833,133 @@ $stepLevel = $statusSteps[$currentStatus] ?? 1;
         <!-- Product & Price Breakdown -->
         <section class="info-card">
             <h2 class="card-title">
-                <i class='bx bx-box' style="color: #059669; font-size: 18px;"></i> Items &amp; Pricing (<?= count($order_items) ?> <?= count($order_items) === 1 ? 'Product' : 'Products' ?>)
+                <?php if ($isDueClearance): ?>
+                    <i class='bx bx-check-shield' style="color: #059669; font-size: 18px;"></i> Due Clearance Summary
+                <?php else: ?>
+                    <i class='bx bx-box' style="color: #059669; font-size: 18px;"></i> Items &amp; Pricing (<?= count($order_items) ?> <?= count($order_items) === 1 ? 'Product' : 'Products' ?>)
+                <?php endif; ?>
             </h2>
 
-            <div style="width: 100%; overflow-x: auto; margin-bottom: 12px;">
-                <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-                    <thead>
-                        <tr style="border-bottom: 2px solid #e2e8f0; text-align: left; color: #64748b;">
-                            <th style="padding: 8px 4px;">Item</th>
-                            <th style="padding: 8px 4px; text-align: center;">Qty</th>
-                            <th style="padding: 8px 4px; text-align: right;">Rate</th>
-                            <th style="padding: 8px 4px; text-align: right;">Total</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($order_items as $it): 
-                            $itName = htmlspecialchars($it['product_name'] ?: ($it['name'] ?: 'Liyas Water'));
-                            $itQty = (int)$it['quantity'];
-                            $itRate = (float)$it['price_at_purchase'];
-                            $itTotal = (float)$it['line_total'];
-                            $isExtra = !empty($it['is_extra']) || ($itRate == 0 && $itTotal == 0);
-                        ?>
-                        <tr style="border-bottom: 1px solid #f1f5f9;">
-                            <td style="padding: 10px 4px;">
-                                <strong style="color: #0f172a;"><?= $itName ?></strong>
-                                <?php if ($isExtra): ?>
-                                    <span style="font-size: 10px; font-weight: 800; color: #059669; background: #dcfce7; border: 1px solid #bbf7d0; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">EXTRA CASE</span>
-                                <?php endif; ?>
-                                <?php if (!empty($it['net_content'])): ?>
-                                    <div style="font-size: 11px; color: #64748b;">
-                                        <?= (float)$it['net_content'] ?> <?= htmlspecialchars($it['net_content_unit'] ?? '') ?>
-                                    </div>
-                                <?php endif; ?>
-                            </td>
-                            <td style="padding: 10px 4px; text-align: center; font-weight: 700;">
-                                <?= $itQty ?> <span style="font-size: 11px; color: #64748b; font-weight: normal;">cs</span>
-                            </td>
-                            <td style="padding: 10px 4px; text-align: right; color: #475569;">
-                                <?php if ($isExtra): ?>
-                                    <span style="color: #059669; font-weight: 700;">₹0.00 (FREE)</span>
-                                <?php else: ?>
-                                    <?= formatCurrency($itRate) ?>
-                                <?php endif; ?>
-                            </td>
-                            <td style="padding: 10px 4px; text-align: right; font-weight: 700; color: #0f172a;">
-                                <?php if ($isExtra): ?>
-                                    <span style="color: #059669; font-weight: 700;">₹0.00</span>
-                                <?php else: ?>
-                                    <?= formatCurrency($itTotal) ?>
-                                <?php endif; ?>
-                            </td>
-                        </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+            <?php if ($isDueClearance): 
+                $ordCash = (float)($order['receipt_cash'] ?? 0);
+                $ordUpi = (float)($order['receipt_credit'] ?? 0);
+                $ordIsUpi = ($ordUpi > 0 && $ordCash <= 0) || (stripos($order['receipt_pay_type'] ?? '', 'UPI') !== false || stripos($order['receipt_pay_type'] ?? '', 'Online') !== false);
+                $ordModeLabel = ($ordCash > 0 && $ordUpi > 0) ? 'Cash + UPI' : ($ordIsUpi ? 'UPI' : 'Cash');
+                $ordRemainingDue = (float)($priorDues['total_due'] ?? 0);
+                $ordClearedVal = (float)$order['total_amount'];
+                $ordPriorVal = ($ordNotePriorSnapshot > 0) ? $ordNotePriorSnapshot : ($ordClearedVal + $ordRemainingDue);
+            ?>
+                <div class="item-row">
+                    <span class="lbl">Prior Due:</span>
+                    <span class="val" style="color: #0f172a; font-weight: 800;"><?= formatCurrency($ordPriorVal) ?></span>
+                </div>
+                <div class="item-row">
+                    <span class="lbl">Cleared (<?= htmlspecialchars($ordModeLabel) ?>):</span>
+                    <span class="val" style="color: <?= $ordIsUpi ? '#2563eb' : '#047857' ?>; font-weight: 800;"><?= formatCurrency($ordClearedVal) ?></span>
+                </div>
+                <div class="item-row" style="border-top: 2px solid #e2e8f0; padding-top: 10px; font-size: 16px;">
+                    <span class="lbl" style="color: #0f172a; font-weight: 800;">Credit / Due:</span>
+                    <span class="val" style="color: <?= $ordRemainingDue > 0 ? '#dc2626' : '#059669' ?>; font-weight: 800;"><?= $ordRemainingDue > 0 ? formatCurrency($ordRemainingDue) : '₹0.00 (Settled)' ?></span>
+                </div>
+            <?php else: ?>
+                <div style="width: 100%; overflow-x: auto; margin-bottom: 12px;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                        <thead>
+                            <tr style="border-bottom: 2px solid #e2e8f0; text-align: left; color: #64748b;">
+                                <th style="padding: 8px 4px;">Item</th>
+                                <th style="padding: 8px 4px; text-align: center;">Qty</th>
+                                <th style="padding: 8px 4px; text-align: right;">Rate</th>
+                                <th style="padding: 8px 4px; text-align: right;">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($order_items as $it): 
+                                $itName = htmlspecialchars($it['product_name'] ?: ($it['name'] ?: 'Liyas Water'));
+                                $itQty = (int)$it['quantity'];
+                                $itRate = (float)$it['price_at_purchase'];
+                                $itTotal = (float)$it['line_total'];
+                                $isExtra = !empty($it['is_extra']) || ($itRate == 0 && $itTotal == 0);
+                            ?>
+                            <tr style="border-bottom: 1px solid #f1f5f9;">
+                                <td style="padding: 10px 4px;">
+                                    <strong style="color: #0f172a;"><?= $itName ?></strong>
+                                    <?php if ($isExtra): ?>
+                                        <span style="font-size: 10px; font-weight: 800; color: #059669; background: #dcfce7; border: 1px solid #bbf7d0; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">EXTRA CASE</span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($it['net_content'])): ?>
+                                        <div style="font-size: 11px; color: #64748b;">
+                                            <?= (float)$it['net_content'] ?> <?= htmlspecialchars($it['net_content_unit'] ?? '') ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="padding: 10px 4px; text-align: center; font-weight: 700;">
+                                    <?= $itQty ?> <span style="font-size: 11px; color: #64748b; font-weight: normal;">cs</span>
+                                </td>
+                                <td style="padding: 10px 4px; text-align: right; color: #475569;">
+                                    <?php if ($isExtra): ?>
+                                        <span style="color: #059669; font-weight: 700;">₹0.00 (FREE)</span>
+                                    <?php else: ?>
+                                        <?= formatCurrency($itRate) ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="padding: 10px 4px; text-align: right; font-weight: 700; color: #0f172a;">
+                                    <?php if ($isExtra): ?>
+                                        <span style="color: #059669; font-weight: 700;">₹0.00</span>
+                                    <?php else: ?>
+                                        <?= formatCurrency($itTotal) ?>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
 
-            <div class="item-row">
-                <span class="lbl">Total Ordered Cases:</span>
-                <span class="val"><?= $totalCases ?> Cases</span>
-            </div>
-            <div class="item-row">
-                <span class="lbl">Subtotal (Base Amount):</span>
-                <span class="val"><?= formatCurrency($baseAmount) ?></span>
-            </div>
-            <?php if ((float)$order['discount'] > 0): ?>
-            <div class="item-row">
-                <span class="lbl">Discount Applied:</span>
-                <span class="val" style="color: #dc2626;">- <?= formatCurrency($order['discount']) ?></span>
-            </div>
+                <div class="item-row">
+                    <span class="lbl">Total Ordered Cases:</span>
+                    <span class="val"><?= $totalCases ?> Cases</span>
+                </div>
+                <div class="item-row">
+                    <span class="lbl">Subtotal (Base Amount):</span>
+                    <span class="val"><?= formatCurrency($baseAmount) ?></span>
+                </div>
+                <?php if ((float)$order['discount'] > 0): ?>
+                <div class="item-row">
+                    <span class="lbl">Discount Applied:</span>
+                    <span class="val" style="color: #dc2626;">- <?= formatCurrency($order['discount']) ?></span>
+                </div>
+                <?php endif; ?>
+                <div class="item-row" style="border-top: 2px solid #e2e8f0; padding-top: 10px; font-size: 16px;">
+                    <span class="lbl" style="color: #0f172a; font-weight: 800;">Net Total Payable:</span>
+                    <span class="val" style="color: #2563eb; font-weight: 800;"><?= formatCurrency($order['total_amount']) ?></span>
+                </div>
+
+                <?php if ($ordClearedEarlierAmt > 0): 
+                    $ordRemDue = (float)($priorDues['total_due'] ?? 0) + (float)($order['receipt_due'] ?? 0);
+                    $ordPriorSnap = ($ordNotePriorSnapshot > 0) ? $ordNotePriorSnapshot : ($ordClearedEarlierAmt + $ordRemDue);
+                ?>
+                    <div style="background: #f0fdf4; border: 1px solid #a7f3d0; border-radius: 10px; padding: 10px 12px; margin-top: 12px; font-size: 13px;">
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                            <span style="color: #64748b; font-weight: 600;">Prior Due:</span>
+                            <strong style="color: #0f172a;"><?= formatCurrency($ordPriorSnap) ?></strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                            <span style="color: #64748b; font-weight: 600;">Cleared (<?= $ordClearedEarlierMode ?>):</span>
+                            <strong style="color: <?= $ordClearedEarlierMode === 'UPI' ? '#2563eb' : '#047857' ?>;"><?= formatCurrency($ordClearedEarlierAmt) ?></strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between;">
+                            <span style="color: #64748b; font-weight: 600;">Credit / Due:</span>
+                            <strong style="color: <?= $ordRemDue > 0 ? '#dc2626' : '#059669' ?>;"><?= $ordRemDue > 0 ? formatCurrency($ordRemDue) : '₹0.00 (Settled)' ?></strong>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
+                <div style="margin-top: 12px; text-align: right;">
+                    <a href="<?= zone_url($zone_slug, 'edit-order', ['id' => $order_id]) ?>" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
+                        <i class='bx bx-purchase-tag'></i> Edit Order Discount &rarr;
+                    </a>
+                </div>
             <?php endif; ?>
-            <div class="item-row" style="border-top: 2px solid #e2e8f0; padding-top: 10px; font-size: 16px;">
-                <span class="lbl" style="color: #0f172a; font-weight: 800;">Net Total Payable:</span>
-                <span class="val" style="color: #2563eb; font-weight: 800;"><?= formatCurrency($order['total_amount']) ?></span>
-            </div>
-
-            <div style="margin-top: 12px; text-align: right;">
-                <a href="<?= zone_url($zone_slug, 'edit-order', ['id' => $order_id]) ?>" style="font-size: 13px; color: #2563eb; text-decoration: none; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
-                    <i class='bx bx-purchase-tag'></i> Edit Order Discount &rarr;
-                </a>
-            </div>
         </section>
 
         <!-- Official Delivery Receipt Section -->
