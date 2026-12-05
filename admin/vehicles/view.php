@@ -134,7 +134,11 @@ if (!in_array($filterDate, ['all', 'today', 'yesterday', 'weekly', 'monthly', 't
 
 if ($filterDate === 'custom') {
     if (!empty($fromDate) && !empty($toDate)) {
-        $currentDateLabel = date('d M Y', strtotime($fromDate)) . ' to ' . date('d M Y', strtotime($toDate));
+        if ($fromDate === $toDate) {
+            $currentDateLabel = date('d M Y', strtotime($fromDate));
+        } else {
+            $currentDateLabel = date('d M Y', strtotime($fromDate)) . ' to ' . date('d M Y', strtotime($toDate));
+        }
     } elseif (!empty($fromDate)) {
         $currentDateLabel = 'From ' . date('d M Y', strtotime($fromDate));
     } else {
@@ -193,7 +197,7 @@ foreach ($activeZoneBreakdown as $zb) {
 $capacity = (int)($vehicle['capacity_cases'] ?? 100);
 $capacityPercent = $capacity > 0 ? min(100, round(($activeLoadedCases / $capacity) * 100)) : 0;
 
-// Query delivered cases per product (respecting active date filter) and Everyday Daily breakdown
+// Query loaded, delivered, and left cases per product (respecting active date filter) and Everyday Daily breakdown
 $vProductsList = [];
 $vDailyProductBreakdown = [];
 $vAllProductsLookup = [];
@@ -213,105 +217,103 @@ try {
         $vAllProductsLookup[(int)$p['product_id']] = $p['display_name'];
     }
 
-    // Date condition for hero product metric cards matching the active date filter
-    $vProdDateWhere = "";
-    $vProdParams = [$vehicleId];
+    $todayStr = date('Y-m-d');
+    $yesterdayStr = date('Y-m-d', strtotime('-1 day'));
+    $thisWeekStr = date('oW');
+    $thisMonthStr = date('Y-m');
 
-    if ($filterDate === 'custom' || (!empty($fromDate) || !empty($toDate))) {
-        if (!empty($fromDate)) {
-            $vProdDateWhere .= " AND DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) >= ?";
-            $vProdParams[] = $fromDate;
+    // Helper: compute total loaded from remaining cases, stored initial_cases, and delivered cases
+    // Respects stored initial_cases (only falls back to left + delivered if raw initial_cases is 0 / unset)
+    $computeLoadedFromSnapshot = function (int $leftCases, int $rawInitialCases, int $deliveredCases): int {
+        if ($rawInitialCases > 0) {
+            return max($leftCases, $rawInitialCases, $leftCases === 0 ? $deliveredCases : 0);
         }
-        if (!empty($toDate)) {
-            $vProdDateWhere .= " AND DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) <= ?";
-            $vProdParams[] = $toDate;
+        if ($leftCases > 0) {
+            return $leftCases + $deliveredCases;
         }
-    } elseif ($filterDate === 'today') {
-        $vProdDateWhere .= " AND DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) = CURDATE()";
-    } elseif ($filterDate === 'yesterday') {
-        $vProdDateWhere .= " AND DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) = SUBDATE(CURDATE(), 1)";
-    } elseif ($filterDate === 'weekly' || $filterDate === 'this_week') {
-        $vProdDateWhere .= " AND YEARWEEK(COALESCE(r.created_at, o.updated_at, o.created_at), 1) = YEARWEEK(CURDATE(), 1)";
-    } elseif ($filterDate === 'monthly' || $filterDate === 'this_month') {
-        $vProdDateWhere .= " AND YEAR(COALESCE(r.created_at, o.updated_at, o.created_at)) = YEAR(CURDATE()) AND MONTH(COALESCE(r.created_at, o.updated_at, o.created_at)) = MONTH(CURDATE())";
+        return $deliveredCases;
+    };
+
+    // 1. Active storage loads currently on this vehicle (matches Zone Vehicle Management)
+    $activeStorageStmt = $pdo->prepare("
+        SELECT 
+            vl.id,
+            vl.product_id,
+            vl.cases_loaded,
+            COALESCE(vl.initial_cases, 0) AS initial_cases,
+            DATE(vl.created_at) AS load_date,
+            vl.created_at,
+            vl.notes
+        FROM vehicle_loads vl
+        WHERE vl.vehicle_id = ?
+          AND vl.is_active = 1
+          AND vl.product_id IS NOT NULL
+          AND vl.order_id IS NULL
+        ORDER BY vl.created_at ASC, vl.id ASC
+    ");
+    $activeStorageStmt->execute([$vehicleId]);
+    $activeStorageRows = $activeStorageStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+    $totalActiveCasesByProd = [];
+    $todayActiveCasesByProd = [];
+    $todayActiveInitialByProd = [];
+    $carryoverActiveCasesByProd = [];
+    $carryoverSourceDateByProd = [];
+    $dayActiveStorage = [];
+    $dayHasActive = [];
+    $hasAnyActiveStorage = !empty($activeStorageRows);
+
+    foreach ($activeStorageRows as $asr) {
+        $pid = (int)$asr['product_id'];
+        $d = $asr['load_date'] ?? '';
+        $cs = (int)$asr['cases_loaded'];
+        $init = (int)$asr['initial_cases'];
+
+        $totalActiveCasesByProd[$pid] = ($totalActiveCasesByProd[$pid] ?? 0) + $cs;
+
+        if ($d !== '') {
+            $dayHasActive[$d] = true;
+            if (!isset($dayActiveStorage[$d][$pid])) {
+                $dayActiveStorage[$d][$pid] = ['cases' => 0, 'initial' => 0];
+            }
+            $dayActiveStorage[$d][$pid]['cases'] += $cs;
+            $dayActiveStorage[$d][$pid]['initial'] += $init;
+
+            if ($d === $todayStr) {
+                $todayActiveCasesByProd[$pid] = ($todayActiveCasesByProd[$pid] ?? 0) + $cs;
+                $todayActiveInitialByProd[$pid] = ($todayActiveInitialByProd[$pid] ?? 0) + $init;
+            } elseif ($d < $todayStr) {
+                $carryoverActiveCasesByProd[$pid] = ($carryoverActiveCasesByProd[$pid] ?? 0) + $cs;
+                if (!isset($carryoverSourceDateByProd[$pid]) || $d > $carryoverSourceDateByProd[$pid]) {
+                    $carryoverSourceDateByProd[$pid] = $d;
+                }
+            }
+        }
     }
 
-    // Filtered cases for delivered orders of this vehicle
-    $vItemsStmt = $pdo->prepare("
+    // Active assigned undelivered order cases on this vehicle
+    $activeOrdersProdStmt = $pdo->prepare("
         SELECT 
-            oi.product_id, 
-            COALESCE(SUM(oi.quantity), 0) as total_cases
-        FROM order_items oi
-        JOIN orders o ON oi.order_id = o.order_id
-        LEFT JOIN receipts r ON o.order_id = r.order_id
-        WHERE o.vehicle_id = ? 
-          AND o.status = 'delivered'
-          {$vProdDateWhere}
-        GROUP BY oi.product_id
-    ");
-    $vItemsStmt->execute($vProdParams);
-    $vItemCounts = $vItemsStmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
-
-    // Filtered cases from legacy orders without order_items
-    $vLegacyStmt = $pdo->prepare("
-        SELECT 
-            o.product_id,
-            COALESCE(SUM(COALESCE(o.quantity, 1)), 0) as total_cases
+            COALESCE(oi.product_id, o.product_id) AS product_id,
+            COALESCE(SUM(COALESCE(oi.quantity, o.quantity, 1)), 0) AS order_cases
         FROM orders o
-        LEFT JOIN receipts r ON o.order_id = r.order_id
-        WHERE o.vehicle_id = ? 
-          AND o.status = 'delivered'
-          AND o.product_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
-          {$vProdDateWhere}
-        GROUP BY o.product_id
+        LEFT JOIN order_items oi ON o.order_id = oi.order_id
+        WHERE o.vehicle_id = ?
+          AND o.status NOT IN ('delivered', 'cancelled')
+          AND COALESCE(oi.product_id, o.product_id) IS NOT NULL
+        GROUP BY COALESCE(oi.product_id, o.product_id)
     ");
-    $vLegacyStmt->execute($vProdParams);
-    $vLegacyCounts = $vLegacyStmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
+    $activeOrdersProdStmt->execute([$vehicleId]);
+    $activeOrderProdRows = $activeOrdersProdStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-    // All-time lifetime delivered cases for reference
-    $vLifetimeItemsStmt = $pdo->prepare("
-        SELECT 
-            oi.product_id, 
-            COALESCE(SUM(oi.quantity), 0) as total_cases
-        FROM order_items oi
-        JOIN orders o ON oi.order_id = o.order_id
-        WHERE o.vehicle_id = ? 
-          AND o.status = 'delivered'
-        GROUP BY oi.product_id
-    ");
-    $vLifetimeItemsStmt->execute([$vehicleId]);
-    $vLifetimeItemCounts = $vLifetimeItemsStmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
-
-    $vLifetimeLegacyStmt = $pdo->prepare("
-        SELECT 
-            o.product_id,
-            COALESCE(SUM(COALESCE(o.quantity, 1)), 0) as total_cases
-        FROM orders o
-        WHERE o.vehicle_id = ? 
-          AND o.status = 'delivered'
-          AND o.product_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
-        GROUP BY o.product_id
-    ");
-    $vLifetimeLegacyStmt->execute([$vehicleId]);
-    $vLifetimeLegacyCounts = $vLifetimeLegacyStmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
-
-    foreach ($allProds as $p) {
-        $pId = (int)$p['product_id'];
-        $cases = (int)($vItemCounts[$pId] ?? 0) + (int)($vLegacyCounts[$pId] ?? 0);
-        $lifetimeCases = (int)($vLifetimeItemCounts[$pId] ?? 0) + (int)($vLifetimeLegacyCounts[$pId] ?? 0);
-        $vProductsList[] = [
-            'product_id'     => $pId,
-            'name'           => $p['display_name'],
-            'net_content'    => $p['net_content'],
-            'unit'           => $p['net_content_unit'],
-            'total_cases'    => $cases,
-            'lifetime_cases' => $lifetimeCases
-        ];
+    $activeOrderCasesByProd = [];
+    foreach ($activeOrderProdRows as $aor) {
+        $pid = (int)$aor['product_id'];
+        $activeOrderCasesByProd[$pid] = (int)$aor['order_cases'];
     }
+    $hasAnyActiveOrders = !empty($activeOrderCasesByProd);
 
-    // 2. Query Everyday Daily Product Deliveries Breakdown for this vehicle
+    // 2. Daily delivered orders summary (orders, sales, cash) and per-product delivered quantities
     $dailyItemsStmt = $pdo->prepare("
         SELECT 
             DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) as delivery_date,
@@ -351,18 +353,125 @@ try {
     $dailyLegacyStmt->execute([$vehicleId]);
     $dLegacyRows = $dailyLegacyStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
+    // Delivery timestamps per (date, product_id) to reconcile closed-day remaining stock when emptied to 0
+    $deliveryEventsStmt = $pdo->prepare("
+        SELECT 
+            DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) AS delivery_date,
+            COALESCE(r.created_at, o.updated_at, o.created_at) AS delivery_ts,
+            oi.product_id,
+            COALESCE(oi.quantity, 0) AS cases
+        FROM orders o
+        LEFT JOIN receipts r ON o.order_id = r.order_id
+        JOIN order_items oi ON o.order_id = oi.order_id
+        WHERE o.vehicle_id = ?
+          AND o.status = 'delivered'
+        UNION ALL
+        SELECT 
+            DATE(COALESCE(r.created_at, o.updated_at, o.created_at)) AS delivery_date,
+            COALESCE(r.created_at, o.updated_at, o.created_at) AS delivery_ts,
+            o.product_id,
+            COALESCE(o.quantity, 1) AS cases
+        FROM orders o
+        LEFT JOIN receipts r ON o.order_id = r.order_id
+        WHERE o.vehicle_id = ?
+          AND o.status = 'delivered'
+          AND o.product_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+    ");
+    $deliveryEventsStmt->execute([$vehicleId, $vehicleId]);
+    $deliveryEventRows = $deliveryEventsStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+    $deliveryEventsByDayProd = [];
+    foreach ($deliveryEventRows as $ev) {
+        $d = $ev['delivery_date'] ?? '';
+        $pid = (int)($ev['product_id'] ?? 0);
+        if ($d !== '' && $pid > 0) {
+            $deliveryEventsByDayProd[$d][$pid][] = [
+                'ts'    => $ev['delivery_ts'],
+                'cases' => (int)$ev['cases']
+            ];
+        }
+    }
+
+    // 3. Storage snapshots per (date, product_id) from vehicle_loads (latest snapshot per day handles resets & edits)
+    $allStorageStmt = $pdo->prepare("
+        SELECT 
+            DATE(vl.created_at) AS load_date,
+            vl.product_id,
+            vl.cases_loaded,
+            COALESCE(vl.initial_cases, 0) AS initial_cases,
+            vl.notes,
+            vl.created_at,
+            vl.id
+        FROM vehicle_loads vl
+        WHERE vl.vehicle_id = ?
+          AND vl.product_id IS NOT NULL
+          AND vl.order_id IS NULL
+        ORDER BY vl.created_at ASC, vl.id ASC
+    ");
+    $allStorageStmt->execute([$vehicleId]);
+    $allStorageRows = $allStorageStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+    // For each (date, product_id), track the latest batch timestamp, cases_loaded, initial_cases, and whether a remaining snapshot occurred before any fresh load
+    $dayLastStorage = [];
+    $dayNewLoadCases = [];
+    $dayFirstWasRemaining = [];
+    foreach ($allStorageRows as $sr) {
+        $d = $sr['load_date'] ?? '';
+        $pid = (int)($sr['product_id'] ?? 0);
+        if ($d === '' || $pid <= 0) continue;
+
+        $ts = $sr['created_at'];
+        $cs = (int)$sr['cases_loaded'];
+        $init = (int)$sr['initial_cases'];
+        $notes = (string)($sr['notes'] ?? '');
+        $isRemainingNote = (stripos($notes, 'Vehicle Storage: Remaining') === 0);
+
+        if (!isset($dayFirstWasRemaining[$d][$pid])) {
+            $dayFirstWasRemaining[$d][$pid] = $isRemainingNote;
+        }
+        if (!$isRemainingNote && stripos($notes, 'Restocked ') !== 0) {
+            $dayNewLoadCases[$d][$pid] = ($dayNewLoadCases[$d][$pid] ?? 0) + $init;
+        }
+
+        if (!isset($dayLastStorage[$d][$pid]) || $ts > $dayLastStorage[$d][$pid]['ts']) {
+            $dayLastStorage[$d][$pid] = [
+                'ts'      => $ts,
+                'cases'   => $cs,
+                'initial' => $init
+            ];
+        } elseif ($ts === $dayLastStorage[$d][$pid]['ts']) {
+            if ($isRemainingNote || stripos($notes, 'Restocked ') === 0) {
+                $dayLastStorage[$d][$pid] = [
+                    'ts'      => $ts,
+                    'cases'   => $cs,
+                    'initial' => $init
+                ];
+            } else {
+                $dayLastStorage[$d][$pid]['cases'] += $cs;
+                $dayLastStorage[$d][$pid]['initial'] += $init;
+            }
+        }
+    }
+
+    // 4. Build unified Everyday Daily Breakdown ($vDailyProductBreakdown)
     foreach (array_merge($dItemsRows, $dLegacyRows) as $row) {
         $d = $row['delivery_date'];
         if (empty($d)) continue;
 
         if (!isset($vDailyProductBreakdown[$d])) {
             $vDailyProductBreakdown[$d] = [
-                'date'        => $d,
-                'orders'      => (int)$row['day_orders'],
-                'sales'       => (float)$row['day_sales'],
-                'cash'        => (float)$row['day_cash'],
-                'products'    => [],
-                'total_cases' => 0
+                'date'              => $d,
+                'orders'            => (int)$row['day_orders'],
+                'sales'             => (float)$row['day_sales'],
+                'cash'              => (float)$row['day_cash'],
+                'products'          => [],
+                'loaded_products'   => [],
+                'left_products'     => [],
+                'carryover_from'    => [],
+                'total_cases'       => 0,
+                'total_loaded'      => 0,
+                'total_left'        => 0
             ];
         }
 
@@ -372,7 +481,250 @@ try {
         $vDailyProductBreakdown[$d]['total_cases'] += $cases;
     }
 
+    // Ensure every date with storage loads, and Today (when vehicle has active loads/carryover), exists in $vDailyProductBreakdown
+    $loadDatesToInclude = array_keys($dayLastStorage);
+    if ($hasAnyActiveStorage || $hasAnyActiveOrders) {
+        $loadDatesToInclude[] = $todayStr;
+    }
+    foreach (array_unique($loadDatesToInclude) as $d) {
+        if (empty($d)) continue;
+        if (!isset($vDailyProductBreakdown[$d])) {
+            $vDailyProductBreakdown[$d] = [
+                'date'              => $d,
+                'orders'            => 0,
+                'sales'             => 0.0,
+                'cash'              => 0.0,
+                'products'          => [],
+                'loaded_products'   => [],
+                'left_products'     => [],
+                'carryover_from'    => [],
+                'total_cases'       => 0,
+                'total_loaded'      => 0,
+                'total_left'        => 0
+            ];
+        }
+    }
+
+    // Sort chronologically (oldest first) so each day can accurately reference prior day's remaining carryover
+    ksort($vDailyProductBreakdown);
+
+    $prevDayLeftByProd = [];
+    $prevDayDateByProd = [];
+
+    foreach ($vDailyProductBreakdown as $d => &$dayData) {
+        $isToday = ($d === $todayStr);
+        $hasActiveOnThisDate = !empty($dayHasActive[$d]);
+
+        $allPids = array_unique(array_merge(
+            array_keys($vAllProductsLookup),
+            array_keys($dayData['products']),
+            array_keys($dayLastStorage[$d] ?? []),
+            $hasActiveOnThisDate ? array_keys($dayActiveStorage[$d] ?? []) : [],
+            $isToday ? array_keys($totalActiveCasesByProd) : [],
+            $isToday ? array_keys($activeOrderCasesByProd) : []
+        ));
+
+        $dayTotalLoaded = 0;
+        $dayTotalLeft = 0;
+
+        foreach ($allPids as $pid) {
+            $delivered = (int)($dayData['products'][$pid] ?? 0);
+            $carryoverQty = 0;
+            $carryoverSrcDate = null;
+
+            if ($isToday && ($hasAnyActiveStorage || $hasAnyActiveOrders)) {
+                // Today's active remaining stock includes yesterday's active remaining carryover + any new loads added today
+                $orderActive = (int)($activeOrderCasesByProd[$pid] ?? 0);
+                $left = (int)($totalActiveCasesByProd[$pid] ?? 0) + $orderActive;
+                $carryActive = (int)($carryoverActiveCasesByProd[$pid] ?? 0);
+                $todayActCases = (int)($todayActiveCasesByProd[$pid] ?? 0);
+                $todayActInit = (int)($todayActiveInitialByProd[$pid] ?? 0);
+
+                if ($carryActive > 0) {
+                    // Yesterday's active load carried directly into today (no delivery has replaced the carryover row yet)
+                    $carryoverQty = $carryActive;
+                    $carryoverSrcDate = $carryoverSourceDateByProd[$pid] ?? ($prevDayDateByProd[$pid] ?? null);
+                    $todayAddedLoaded = ($todayActCases > 0 || $todayActInit > 0)
+                        ? $computeLoadedFromSnapshot($todayActCases, $todayActInit, $delivered)
+                        : $delivered;
+                    $loaded = $carryActive + $todayAddedLoaded + $orderActive;
+                } else {
+                    // Check if a prior day's remaining stock carried over into today's deliveries
+                    $prevLeft = (int)($prevDayLeftByProd[$pid] ?? 0);
+                    $todayFreshLoaded = (int)($dayNewLoadCases[$d][$pid] ?? 0);
+                    $startedFromRemaining = !empty($dayFirstWasRemaining[$d][$pid]);
+                    $carriedIntoDelivery = ($prevLeft > 0) && (
+                        $startedFromRemaining ||
+                        ($delivered > 0 && $todayActInit > $todayFreshLoaded && ($left + $delivered) >= $prevLeft) ||
+                        ($delivered > 0 && $left === 0 && $todayFreshLoaded === 0)
+                    );
+
+                    if ($carriedIntoDelivery) {
+                        $carryoverQty = min($prevLeft, $left + $delivered);
+                        $carryoverSrcDate = $prevDayDateByProd[$pid] ?? null;
+                        $loaded = $computeLoadedFromSnapshot($left, $todayActInit + $orderActive, $delivered);
+                    } else {
+                        $loaded = $computeLoadedFromSnapshot($left, $todayActInit + $orderActive, $delivered);
+                    }
+                }
+            } elseif ($hasActiveOnThisDate && isset($dayActiveStorage[$d][$pid])) {
+                // Past day whose load row is still active (e.g. Yesterday before today's deliveries)
+                $cLoaded = (int)$dayActiveStorage[$d][$pid]['cases'];
+                $iLoaded = (int)$dayActiveStorage[$d][$pid]['initial'];
+                $left = $cLoaded;
+                $loaded = $computeLoadedFromSnapshot($left, $iLoaded, $delivered);
+            } elseif (isset($dayLastStorage[$d][$pid])) {
+                // Closed / past day snapshot
+                $lastCases = (int)$dayLastStorage[$d][$pid]['cases'];
+                $lastInitial = (int)$dayLastStorage[$d][$pid]['initial'];
+                $lastTs = $dayLastStorage[$d][$pid]['ts'];
+                $delivAfterLast = 0;
+                foreach ($deliveryEventsByDayProd[$d][$pid] ?? [] as $ev) {
+                    if ($ev['ts'] > $lastTs) {
+                        $delivAfterLast += (int)$ev['cases'];
+                    }
+                }
+                $left = max(0, $lastCases - $delivAfterLast);
+
+                // If prior day's leftover carried into this closed day's first delivery, track carryover and respect initial_cases
+                $prevLeft = (int)($prevDayLeftByProd[$pid] ?? 0);
+                $startedFromRemaining = !empty($dayFirstWasRemaining[$d][$pid]);
+                if ($prevLeft > 0 && $startedFromRemaining) {
+                    $carryoverQty = min($prevLeft, $left + $delivered);
+                    $carryoverSrcDate = $prevDayDateByProd[$pid] ?? null;
+                }
+                $loaded = $computeLoadedFromSnapshot($left, $lastInitial, $delivered);
+            } else {
+                $prevLeft = (int)($prevDayLeftByProd[$pid] ?? 0);
+                if ($prevLeft > 0 && $delivered > 0) {
+                    $carryoverQty = min($prevLeft, $delivered);
+                    $carryoverSrcDate = $prevDayDateByProd[$pid] ?? null;
+                }
+                $left = 0;
+                $loaded = $delivered;
+            }
+
+            if ($loaded > 0 || $delivered > 0 || $left > 0) {
+                $dayData['loaded_products'][$pid] = $loaded;
+                $dayData['left_products'][$pid] = $left;
+            }
+            if ($carryoverQty > 0 && $carryoverSrcDate !== null) {
+                $dayData['carryover_from'][$pid] = [
+                    'qty'       => $carryoverQty,
+                    'prev_left' => (int)($prevDayLeftByProd[$pid] ?? $carryoverQty),
+                    'date'      => $carryoverSrcDate
+                ];
+            }
+
+            $dayTotalLoaded += $loaded;
+            $dayTotalLeft += $left;
+
+            if ($left > 0) {
+                $prevDayLeftByProd[$pid] = $left;
+                $prevDayDateByProd[$pid] = $d;
+            } elseif ($delivered > 0 || isset($dayLastStorage[$d][$pid])) {
+                $prevDayLeftByProd[$pid] = 0;
+                $prevDayDateByProd[$pid] = $d;
+            }
+        }
+
+        $dayData['total_loaded'] = $dayTotalLoaded;
+        $dayData['total_left'] = $dayTotalLeft;
+    }
+    unset($dayData);
+
+    // 5. Aggregate Hero Product Cards ($vProductsList) from daily breakdown using the active date filter
+    $matchesActiveFilter = function (string $dDate) use ($filterDate, $fromDate, $toDate, $todayStr, $yesterdayStr, $thisWeekStr, $thisMonthStr): bool {
+        if ($filterDate === 'custom' || (!empty($fromDate) || !empty($toDate))) {
+            if (!empty($fromDate) && $dDate < $fromDate) return false;
+            if (!empty($toDate) && $dDate > $toDate) return false;
+            return true;
+        }
+        if ($filterDate === 'today') {
+            return $dDate === $todayStr;
+        }
+        if ($filterDate === 'yesterday') {
+            return $dDate === $yesterdayStr;
+        }
+        if ($filterDate === 'weekly' || $filterDate === 'this_week') {
+            return date('oW', strtotime($dDate)) === $thisWeekStr;
+        }
+        if ($filterDate === 'monthly' || $filterDate === 'this_month') {
+            return date('Y-m', strtotime($dDate)) === $thisMonthStr;
+        }
+        return true; // 'all'
+    };
+
+    $filteredDeliveredByProd = [];
+    $filteredLoadedByProd = [];
+    $filteredLeftByProd = [];
+    $lifetimeDeliveredByProd = [];
+    $lifetimeLoadedByProd = [];
+    $lifetimeLeftByProd = [];
+
+    // Aggregate in chronological order so carryover between days inside the same range is not double-counted
+    $filteredDatesSet = [];
+    foreach ($vDailyProductBreakdown as $dDate => $dayData) {
+        if ($matchesActiveFilter($dDate)) {
+            $filteredDatesSet[$dDate] = true;
+        }
+    }
+
+    foreach ($vDailyProductBreakdown as $dDate => $dayData) {
+        $inFilter = isset($filteredDatesSet[$dDate]);
+        $dayPids = array_unique(array_merge(
+            array_keys($dayData['products']),
+            array_keys($dayData['loaded_products']),
+            array_keys($dayData['left_products'])
+        ));
+
+        foreach ($dayPids as $pid) {
+            $del = (int)($dayData['products'][$pid] ?? 0);
+            $lod = (int)($dayData['loaded_products'][$pid] ?? 0);
+            $lft = (int)($dayData['left_products'][$pid] ?? 0);
+            $coInfo = $dayData['carryover_from'][$pid] ?? null;
+            $coQty = $coInfo ? (int)$coInfo['qty'] : 0;
+            $coPrevLeft = $coInfo ? (int)($coInfo['prev_left'] ?? $coQty) : 0;
+            $coSrcDate = $coInfo ? (string)$coInfo['date'] : '';
+
+            // Lifetime (All Time): subtract carryover when source day is already in $vDailyProductBreakdown
+            $lifeHasSrc = ($coQty > 0 && isset($vDailyProductBreakdown[$coSrcDate]));
+            $lifeCo = $lifeHasSrc ? $coQty : 0;
+            $lifeLeftCo = $lifeHasSrc ? $coPrevLeft : 0;
+            $lifetimeDeliveredByProd[$pid] = ($lifetimeDeliveredByProd[$pid] ?? 0) + $del;
+            $lifetimeLoadedByProd[$pid] = ($lifetimeLoadedByProd[$pid] ?? 0) + max(0, $lod - $lifeCo);
+            $lifetimeLeftByProd[$pid] = max(0, ($lifetimeLeftByProd[$pid] ?? 0) + $lft - $lifeLeftCo);
+
+            if ($inFilter) {
+                // Filtered period: subtract carryover only if the source day is ALSO inside the same filtered period
+                $filtHasSrc = ($coQty > 0 && isset($filteredDatesSet[$coSrcDate]));
+                $filtCo = $filtHasSrc ? $coQty : 0;
+                $filtLeftCo = $filtHasSrc ? $coPrevLeft : 0;
+                $filteredDeliveredByProd[$pid] = ($filteredDeliveredByProd[$pid] ?? 0) + $del;
+                $filteredLoadedByProd[$pid] = ($filteredLoadedByProd[$pid] ?? 0) + max(0, $lod - $filtCo);
+                $filteredLeftByProd[$pid] = max(0, ($filteredLeftByProd[$pid] ?? 0) + $lft - $filtLeftCo);
+            }
+        }
+    }
+
+    // Reverse sort for newest-first display in Everyday Breakdown table
     krsort($vDailyProductBreakdown);
+
+    foreach ($allProds as $p) {
+        $pId = (int)$p['product_id'];
+        $vProductsList[] = [
+            'product_id'            => $pId,
+            'name'                  => $p['display_name'],
+            'net_content'           => $p['net_content'],
+            'unit'                  => $p['net_content_unit'],
+            'total_cases'           => (int)($filteredDeliveredByProd[$pId] ?? 0),
+            'loaded_cases'          => (int)($filteredLoadedByProd[$pId] ?? 0),
+            'left_cases'            => (int)($filteredLeftByProd[$pId] ?? 0),
+            'lifetime_cases'        => (int)($lifetimeDeliveredByProd[$pId] ?? 0),
+            'lifetime_loaded_cases' => (int)($lifetimeLoadedByProd[$pId] ?? 0),
+            'lifetime_left_cases'   => (int)($lifetimeLeftByProd[$pId] ?? 0)
+        ];
+    }
 
 } catch (Exception $e) {
     error_log("Error fetching vehicle product delivery totals: " . $e->getMessage());
@@ -611,13 +963,13 @@ if (strlen($cleanPhone) === 10) {
             display: flex;
             flex-direction: column;
             gap: 10px;
-            align-items: flex-end;
+            align-items: center;
         }
         /* Everyday Product Deliveries & Hero Filter Styles */
         .v-hero-prod-header {
             display: flex;
             align-items: center;
-            justify-content: space-between;
+            justify-content: center;
             width: 100%;
             margin-bottom: 6px;
             gap: 8px;
@@ -767,15 +1119,15 @@ if (strlen($cleanPhone) === 10) {
 
         .v-hero-prod-grid {
             display: grid;
-            grid-template-columns: repeat(4, minmax(88px, 1fr));
-            gap: 16px;
+            grid-template-columns: repeat(4, minmax(110px, 1fr));
+            gap: 12px;
         }
         .v-prod-metric-box {
             background: #ffffff;
             border: 1.5px solid #e2e8f0;
             border-radius: 10px;
-            padding: 8px 12px;
-            min-width: 88px;
+            padding: 8px 10px;
+            min-width: 110px;
             text-align: center;
             display: flex;
             flex-direction: column;
@@ -795,7 +1147,7 @@ if (strlen($cleanPhone) === 10) {
             display: flex;
             align-items: center;
             gap: 4px;
-            margin-bottom: 2px;
+            margin-bottom: 4px;
             white-space: nowrap;
         }
         .v-prod-metric-count {
@@ -803,6 +1155,39 @@ if (strlen($cleanPhone) === 10) {
             align-items: baseline;
             gap: 3px;
             line-height: 1.1;
+        }
+        .v-prod-metric-pair {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            line-height: 1.1;
+            margin: 2px 0;
+        }
+        .v-prod-stat-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .v-prod-stat-val {
+            font-size: 17px;
+            font-weight: 800;
+            color: #0f172a;
+            line-height: 1.1;
+        }
+        .v-prod-stat-lbl {
+            font-size: 8.5px;
+            font-weight: 700;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            margin-top: 1px;
+        }
+        .v-prod-stat-sep {
+            font-size: 15px;
+            font-weight: 700;
+            color: #cbd5e1;
+            margin-top: -8px;
         }
         .v-prod-metric-num {
             font-size: 19px;
@@ -816,12 +1201,36 @@ if (strlen($cleanPhone) === 10) {
         }
         .v-prod-metric-sub {
             font-size: 9.5px;
-            font-weight: 600;
-            color: #64748b;
-            margin-top: 2px;
+            font-weight: 700;
+            color: #475569;
+            margin-top: 4px;
+            padding-top: 3px;
+            border-top: 1px dashed rgba(100, 116, 139, 0.25);
+            width: 100%;
             text-transform: uppercase;
-            letter-spacing: 0.4px;
+            letter-spacing: 0.3px;
             white-space: nowrap;
+        }
+        .v-daily-cell-stack {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+        }
+        .v-daily-left-pill {
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 4px;
+            background: #fef3c7;
+            color: #b45309;
+            border: 1px solid #fde68a;
+            white-space: nowrap;
+        }
+        .v-daily-left-pill.zero {
+            background: #f1f5f9;
+            color: #64748b;
+            border-color: #e2e8f0;
         }
 
         @media (max-width: 1200px) {
@@ -1811,8 +2220,7 @@ if (strlen($cleanPhone) === 10) {
                     <div class="v-plate-badge-lg">
                         <i class='bx bxs-truck'></i> <?= htmlspecialchars($vehicle['vehicle_number']) ?>
                     </div>
-                </div>
-                <div class="v-hero-info">
+                          <div class="v-hero-info">
                     <div class="v-hero-title">
                         <span><?= htmlspecialchars($vehicle['vehicle_name'] ?: 'Delivery Vehicle') ?></span>
                         <?php
@@ -1852,12 +2260,14 @@ if (strlen($cleanPhone) === 10) {
                        
                     </div>
                 </div>
+                </div>
+          
                 <div class="v-hero-right-col">
                     <!-- Daily Product Cases Header with Quick Day Switcher -->
                     <div class="v-hero-prod-header">
                         <div class="v-hero-prod-header-title">
                             <i class='bx bx-package' style="color: #2563eb; font-size: 15px;"></i>
-                            <span>Cases Delivered:</span>
+                            <span>Cases Loaded / Delivered:</span>
                             <span class="v-prod-date-badge"><?= htmlspecialchars($currentDateLabel) ?></span>
                         </div>
                         <div class="v-hero-prod-quick-filters">
@@ -1881,7 +2291,7 @@ if (strlen($cleanPhone) === 10) {
                         </div>
                     </div>
 
-                    <!-- Four Product Delivered Cases Boxes -->
+                    <!-- Four Product Loaded / Delivered & Left Cases Boxes -->
                     <div class="v-hero-prod-grid">
                         <?php 
                         $prodThemes = [
@@ -1893,17 +2303,24 @@ if (strlen($cleanPhone) === 10) {
                         foreach ($vProductsList as $idx => $pItem): 
                             $theme = $prodThemes[$idx % 4];
                         ?>
-                            <div class="v-prod-metric-box" style="background: <?= $theme['bg'] ?>; border-color: <?= $theme['border'] ?>;" title="<?= htmlspecialchars($pItem['name']) ?>: <?= number_format($pItem['total_cases']) ?> cs delivered in '<?= htmlspecialchars($currentDateLabel) ?>' (Lifetime: <?= number_format($pItem['lifetime_cases']) ?> cs)">
+                            <div class="v-prod-metric-box" style="background: <?= $theme['bg'] ?>; border-color: <?= $theme['border'] ?>;" title="<?= htmlspecialchars($pItem['name']) ?>: <?= number_format($pItem['loaded_cases']) ?> cs loaded, <?= number_format($pItem['total_cases']) ?> cs delivered, <?= number_format($pItem['left_cases']) ?> cs left in '<?= htmlspecialchars($currentDateLabel) ?>' (Lifetime: <?= number_format($pItem['lifetime_loaded_cases']) ?> loaded / <?= number_format($pItem['lifetime_cases']) ?> delivered)">
                                 <div class="v-prod-metric-title" style="color: <?= $theme['color'] ?>;">
                                     <i class='bx <?= $theme['icon'] ?>'></i>
                                     <span><?= htmlspecialchars($pItem['name']) ?></span>
                                 </div>
-                                <div class="v-prod-metric-count">
-                                    <span class="v-prod-metric-num" style="color: <?= $theme['color'] ?>;"><?= number_format($pItem['total_cases']) ?></span>
-                                    <span class="v-prod-metric-unit">cs</span>
+                                <div class="v-prod-metric-pair">
+                                    <div class="v-prod-stat-item">
+                                        <span class="v-prod-stat-val"><?= number_format($pItem['loaded_cases']) ?></span>
+                                        <span class="v-prod-stat-lbl">Loaded</span>
+                                    </div>
+                                    <span class="v-prod-stat-sep">/</span>
+                                    <div class="v-prod-stat-item">
+                                        <span class="v-prod-stat-val" style="color: <?= $theme['color'] ?>;"><?= number_format($pItem['total_cases']) ?></span>
+                                        <span class="v-prod-stat-lbl">Delivered</span>
+                                    </div>
                                 </div>
                                 <div class="v-prod-metric-sub">
-                                    Delivered <?= ($filterDate === 'all' ? 'All Time' : '(' . htmlspecialchars($currentDateLabel) . ')') ?>
+                                    Left: <strong style="color: <?= $pItem['left_cases'] > 0 ? '#d97706' : '#059669' ?>;"><?= number_format($pItem['left_cases']) ?> cs</strong> <?= ($filterDate === 'all' ? '(All Time)' : '(' . htmlspecialchars($currentDateLabel) . ')') ?>
                                 </div>
                             </div>
                         <?php endforeach; ?>
@@ -2063,17 +2480,17 @@ if (strlen($cleanPhone) === 10) {
                 </form>
             </div>
 
-            <!-- Everyday Daily Product Deliveries Breakdown -->
+            <!-- Everyday Daily Product Loads & Deliveries Breakdown -->
             <div id="daily-breakdown" class="v-daily-card">
                 <div class="v-daily-header">
                     <div>
                         <div class="v-daily-title">
                             <i class='bx bx-calendar-check' style="color: #2563eb; font-size: 20px;"></i>
-                            <span>Everyday Product Deliveries Breakdown</span>
-                            <span class="v-count-badge"><?= count($vDailyProductBreakdown) ?> delivery days</span>
+                            <span>Everyday Product Loads & Deliveries Breakdown</span>
+                            <span class="v-count-badge"><?= count($vDailyProductBreakdown) ?> active days</span>
                         </div>
                         <div class="v-daily-subtitle">
-                            Breakdown of which products and how many cases were delivered everyday by <?= htmlspecialchars($vehicle['vehicle_number']) ?>
+                            Daily breakdown of cases loaded, delivered, and left by <?= htmlspecialchars($vehicle['vehicle_number']) ?>
                         </div>
                     </div>
                     <?php if ($filterDate !== 'all'): ?>
@@ -2089,12 +2506,12 @@ if (strlen($cleanPhone) === 10) {
                     <table class="v-daily-table">
                         <thead>
                             <tr>
-                                <th>Delivery Date</th>
+                                <th>Date</th>
                                 <th style="text-align: center;">Orders</th>
                                 <?php foreach ($vProductsList as $pHead): ?>
-                                    <th style="text-align: center;"><?= htmlspecialchars($pHead['name']) ?> (cs)</th>
+                                    <th style="text-align: center;"><?= htmlspecialchars($pHead['name']) ?> (L / D)</th>
                                 <?php endforeach; ?>
-                                <th style="text-align: right;">Day Total Cases</th>
+                                <th style="text-align: right;">Day Total (L / D / Left)</th>
                                 <th style="text-align: right;">Delivered Sales</th>
                                 <th style="text-align: center;">Action</th>
                             </tr>
@@ -2102,9 +2519,9 @@ if (strlen($cleanPhone) === 10) {
                         <tbody>
                             <?php if (empty($vDailyProductBreakdown)): ?>
                                 <tr>
-                                    <td colspan="<?= 4 + count($vProductsList) ?>" style="text-align: center; padding: 32px 16px; color: #64748b;">
+                                    <td colspan="<?= 5 + count($vProductsList) ?>" style="text-align: center; padding: 32px 16px; color: #64748b;">
                                         <i class='bx bx-calendar-x' style="font-size: 32px; color: #cbd5e1; display: block; margin-bottom: 6px;"></i>
-                                        No daily product deliveries recorded yet for this vehicle.
+                                        No daily product loads or deliveries recorded yet for this vehicle.
                                     </td>
                                 </tr>
                             <?php else: ?>
@@ -2136,22 +2553,36 @@ if (strlen($cleanPhone) === 10) {
                                         </td>
                                         <?php foreach ($vProductsList as $pCol): 
                                             $pId = (int)$pCol['product_id'];
+                                            $pLoaded = (int)($dRow['loaded_products'][$pId] ?? 0);
                                             $pCases = (int)($dRow['products'][$pId] ?? 0);
+                                            $pLeft = (int)($dRow['left_products'][$pId] ?? max(0, $pLoaded - $pCases));
                                         ?>
                                             <td style="text-align: center;">
-                                                <?php if ($pCases > 0): ?>
-                                                    <span class="v-prod-cases-badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
-                                                        <strong><?= number_format($pCases) ?></strong> cs
-                                                    </span>
+                                                <?php if ($pLoaded > 0 || $pCases > 0): ?>
+                                                    <div class="v-daily-cell-stack" title="Loaded: <?= number_format($pLoaded) ?> cs | Delivered: <?= number_format($pCases) ?> cs | Left: <?= number_format($pLeft) ?> cs">
+                                                        <span class="v-prod-cases-badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
+                                                            <strong style="color: #0f172a;"><?= number_format($pLoaded) ?></strong>
+                                                            <span style="color: #94a3b8; font-weight: 600;">/</span>
+                                                            <strong><?= number_format($pCases) ?></strong> cs
+                                                        </span>
+                                                        <span class="v-daily-left-pill <?= $pLeft === 0 ? 'zero' : '' ?>">
+                                                            Left: <?= number_format($pLeft) ?>
+                                                        </span>
+                                                    </div>
                                                 <?php else: ?>
                                                     <span style="color: #cbd5e1; font-weight: 500;">-</span>
                                                 <?php endif; ?>
                                             </td>
                                         <?php endforeach; ?>
-                                        <td style="text-align: right; font-weight: 800; color: #0f172a; font-size: 13.5px;">
-                                            <span style="background: #ecfdf5; color: #047857; padding: 3px 8px; border-radius: 6px; border: 1px solid #a7f3d0;">
-                                                <?= number_format($dRow['total_cases']) ?> cs
-                                            </span>
+                                        <td style="text-align: right; font-weight: 800; color: #0f172a; font-size: 13px;">
+                                            <div style="display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px;">
+                                                <span style="background: #ecfdf5; color: #047857; padding: 3px 8px; border-radius: 6px; border: 1px solid #a7f3d0; white-space: nowrap;">
+                                                    <span style="color: #0f172a;"><?= number_format($dRow['total_loaded']) ?></span> / <?= number_format($dRow['total_cases']) ?> cs
+                                                </span>
+                                                <span class="v-daily-left-pill <?= $dRow['total_left'] === 0 ? 'zero' : '' ?>">
+                                                    Left: <?= number_format($dRow['total_left']) ?> cs
+                                                </span>
+                                            </div>
                                         </td>
                                         <td style="text-align: right; font-weight: 700; color: #0f172a;">
                                             ₹<?= number_format($dRow['sales'], 2) ?>
