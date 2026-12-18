@@ -201,14 +201,12 @@ foreach ($fixed_products as $fixed) {
 
                 <div class="product-card">
 
-                    <div class="product-image-wrap">
-                        <?php if (!empty($product['image'])): ?>
-                            <img
-                                src="<?= BASE_URL ?>/admin/uploads/products/<?= htmlspecialchars($product['image']) ?>"
-                                alt="<?= htmlspecialchars($product['name']) ?>"
-                            >
-                        <?php endif; ?>
-                    </div>
+                   <div class="product-image-wrap">
+    <img
+        src="<?= BASE_URL ?>/assets/images/liyas-bottle1.png"
+        alt="<?= htmlspecialchars($product['name']) ?>"
+    >
+</div>
 
                     <div class="product-info">
 
