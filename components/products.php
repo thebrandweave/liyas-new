@@ -121,6 +121,7 @@ foreach ($fixed_products as $fixed) {
 
 .by span {
     font-weight: 600;
+    color: #64748b;
 }
 
 .price-section {
