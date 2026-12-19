@@ -2227,7 +2227,7 @@ if (!function_exists('buildWhatsAppLink')) {
             background: #f8fafc;
             border: 1px solid var(--border-color);
             border-radius: var(--radius-md);
-            padding: 1px 14px;
+            padding: 3px 14px;
             display: flex;
             flex-direction: column;
             justify-content: center;
