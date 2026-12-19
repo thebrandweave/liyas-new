@@ -300,8 +300,8 @@ $counts_stmt = $pdo->prepare("
         SUM(CASE WHEN o.status = 'shipped' THEN 1 ELSE 0 END) as shipped,
         SUM(CASE WHEN o.status = 'delivered' THEN 1 ELSE 0 END) as delivered,
         SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled,
-        SUM(CASE WHEN (r.credited_amount > 0 OR r.payment_type LIKE '%UPI%' OR r.payment_type LIKE '%Online%') AND o.status != 'cancelled' THEN 1 ELSE 0 END) as upi_count,
-        SUM(CASE WHEN r.cash_amount > 0 AND o.status != 'cancelled' THEN 1 ELSE 0 END) as cash_count
+        SUM(CASE WHEN (r.credited_amount > 0 OR r.payment_type LIKE '%UPI%' OR r.payment_type LIKE '%Online%' OR r.notes LIKE '%earlier%due (UPI)%' OR r.notes LIKE '%earlier%due (Online)%') AND o.status != 'cancelled' THEN 1 ELSE 0 END) as upi_count,
+        SUM(CASE WHEN (r.cash_amount > 0 OR r.notes LIKE '%earlier%due (Cash)%') AND o.status != 'cancelled' THEN 1 ELSE 0 END) as cash_count
     FROM orders o
     LEFT JOIN receipts r ON o.order_id = r.order_id
     WHERE {$countsWhereSql}
@@ -383,9 +383,9 @@ if ($filter === 'due' || $filter === 'credit') {
     }
 
     if ($filter === 'upi' || $filter === 'online') {
-        $where_clauses[] = "(r.credited_amount > 0 OR r.payment_type LIKE '%UPI%' OR r.payment_type LIKE '%Online%')";
+        $where_clauses[] = "(r.credited_amount > 0 OR r.payment_type LIKE '%UPI%' OR r.payment_type LIKE '%Online%' OR r.notes LIKE '%earlier%due (UPI)%' OR r.notes LIKE '%earlier%due (Online)%')";
     } elseif ($filter === 'cash') {
-        $where_clauses[] = "r.cash_amount > 0";
+        $where_clauses[] = "(r.cash_amount > 0 OR r.notes LIKE '%earlier%due (Cash)%')";
     } elseif (in_array($filter, ['pending', 'processing', 'shipped', 'delivered', 'cancelled'])) {
         $where_clauses[] = "o.status = :status";
         $params[':status'] = $filter;
@@ -463,6 +463,92 @@ $metrics = $metrics_stmt->fetch(PDO::FETCH_ASSOC) ?: [
     'total_orders' => 0, 'pending_count' => 0, 'delivered_count' => 0,
     'total_cash_collected' => 0, 'total_upi' => 0, 'total_credit' => 0
 ];
+
+// 4b. Add earlier dues cleared via Cash/UPI on Delivery receipts within this zone & date filter
+// (Deduplicating any portion whose settled older receipt is already included in the same filtered range)
+try {
+    $priorClearedRowsStmt = $pdo->prepare("
+        SELECT
+            o.order_id,
+            o.quantity AS order_qty,
+            r.bill_number,
+            r.delivered_quantity,
+            r.payment_type,
+            r.notes
+        FROM orders o
+        JOIN receipts r ON o.order_id = r.order_id
+        WHERE {$metricsWhereSql}
+          AND o.status != 'cancelled'
+          AND r.notes IS NOT NULL
+          AND r.notes != ''
+    ");
+    $priorClearedRowsStmt->execute($metricsParams);
+    $priorClearedRows = $priorClearedRowsStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+    $clearedByDeliveryBill = [];
+    $extraCashCleared = 0.0;
+    $extraUpiCleared  = 0.0;
+
+    foreach ($priorClearedRows as $pcr) {
+        $pNotes = (string)($pcr['notes'] ?? '');
+        $pPayType = (string)($pcr['payment_type'] ?? '');
+        $isDc = (
+            stripos($pPayType, 'Due Clearance') !== false
+            || stripos($pNotes, 'Due Clearance Receipt:') !== false
+            || ((int)($pcr['delivered_quantity'] ?? 0) === 0 && (int)($pcr['order_qty'] ?? 0) === 0)
+        );
+        if ($isDc) continue;
+
+        if (preg_match_all('/(?:Cleared|Collected)\s*(?:Rs\.?|₹)?\s*([0-9,]+(?:\.[0-9]+)?)\s*earlier(?:\s+shop)?\s+due\s*\(([^)]+)\)/iu', $pNotes, $matches, PREG_SET_ORDER)) {
+            $bNum = trim((string)($pcr['bill_number'] ?? ''));
+            foreach ($matches as $m) {
+                $amt = (float)str_replace(',', '', $m[1]);
+                if ($amt <= 0) continue;
+                $isUpiMode = (stripos($m[2], 'upi') !== false || stripos($m[2], 'online') !== false);
+                if ($isUpiMode) {
+                    $extraUpiCleared += $amt;
+                    if ($bNum !== '') {
+                        $clearedByDeliveryBill[$bNum]['upi'] = ($clearedByDeliveryBill[$bNum]['upi'] ?? 0.0) + $amt;
+                    }
+                } else {
+                    $extraCashCleared += $amt;
+                    if ($bNum !== '') {
+                        $clearedByDeliveryBill[$bNum]['cash'] = ($clearedByDeliveryBill[$bNum]['cash'] ?? 0.0) + $amt;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!empty($clearedByDeliveryBill)) {
+        foreach ($priorClearedRows as $pcr) {
+            $pNotes = (string)($pcr['notes'] ?? '');
+            if (preg_match_all('/Prior\s+due\s+of\s*(?:Rs\.?|₹)?\s*([0-9,]+(?:\.[0-9]+)?)\s*settled\s+via\s+([^\s(]+)\s*\(Cleared\s+on\s+Bill\s*#([A-Za-z0-9_-]+)/iu', $pNotes, $sMatches, PREG_SET_ORDER)) {
+                foreach ($sMatches as $sm) {
+                    $settledAmt = (float)str_replace(',', '', $sm[1]);
+                    $isUpiMode = (stripos($sm[2], 'upi') !== false || stripos($sm[2], 'online') !== false);
+                    $targetBill = trim($sm[3]);
+                    $modeKey = $isUpiMode ? 'upi' : 'cash';
+                    if ($settledAmt > 0 && !empty($clearedByDeliveryBill[$targetBill][$modeKey])) {
+                        $deduct = min($settledAmt, $clearedByDeliveryBill[$targetBill][$modeKey]);
+                        $clearedByDeliveryBill[$targetBill][$modeKey] -= $deduct;
+                        if ($isUpiMode) {
+                            $extraUpiCleared = max(0.0, $extraUpiCleared - $deduct);
+                        } else {
+                            $extraCashCleared = max(0.0, $extraCashCleared - $deduct);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $metrics['total_cash_collected'] = (float)$metrics['total_cash_collected'] + $extraCashCleared;
+    $metrics['total_upi']            = (float)$metrics['total_upi'] + $extraUpiCleared;
+    $metrics['total_credit']         = $metrics['total_upi'];
+} catch (Exception $e) {
+    error_log("Error calculating cleared earlier dues for zone metrics: " . $e->getMessage());
+}
 
 // All-Time Cumulative Outstanding Due (DOES NOT reset daily)
 $dueTotalStmt = $pdo->prepare("
