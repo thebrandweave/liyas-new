@@ -801,9 +801,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_receipt'])) 
 
                         $remainingCases = max(0, $loadedCases - $deliveredCases);
 
-                        // Fetch original initial_cases before deactivating so we preserve total loaded into vehicle
+                        // Fetch original initial_cases for today's loads + remaining cases_loaded carried over from prior days
                         $origInitStmt = $pdo->prepare("
-                            SELECT COALESCE(NULLIF(SUM(initial_cases), 0), SUM(cases_loaded), 0)
+                            SELECT COALESCE(
+                                SUM(
+                                    CASE
+                                        WHEN DATE(created_at) = CURDATE() THEN COALESCE(NULLIF(initial_cases, 0), cases_loaded)
+                                        ELSE cases_loaded
+                                    END
+                                ),
+                                0
+                            )
                             FROM vehicle_loads
                             WHERE vehicle_id = ? AND product_id = ? AND is_active = 1 AND order_id IS NULL
                         ");

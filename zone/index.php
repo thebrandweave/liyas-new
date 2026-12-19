@@ -433,6 +433,7 @@ $orders_stmt = $pdo->prepare("
 $orders_stmt->execute($params);
 $orders = $orders_stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 attachPriorDues($pdo, $orders);
+attachShopDeliveredCases($pdo, $orders);
 
 // 4. Zone Summary Metrics
 // Operational metrics filtered by active date range (daily reset)
@@ -603,6 +604,7 @@ if (!function_exists('buildWhatsAppLink')) {
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
     <style>
+        @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&display=swap');
         :root {
             --primary: #2563eb;
             --primary-dark: #1d4ed8;
@@ -1680,15 +1682,24 @@ if (!function_exists('buildWhatsAppLink')) {
             gap: 6px;
         }
 
-        .veh-num-badge {
-            background: #0f172a;
-            color: #ffffff;
-            font-size: 12px;
-            font-weight: 800;
-            padding: 3px 8px;
-            border-radius: 6px;
-            letter-spacing: 0.03em;
-        }
+.veh-num-badge {
+    display: inline-block;
+    background: linear-gradient(180deg, #ffd84a 0%, #f2bd19 100%);
+    color: #000;
+    font-family: 'Oswald', sans-serif;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 6px 14px;
+    border: 2px solid #111;
+    border-radius: 4px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    box-shadow:
+        inset 0 1px 2px rgba(255,255,255,0.6),
+        0 2px 4px rgba(0,0,0,0.25);
+    white-space: nowrap;
+    line-height: 1.3;
+}
 
         .veh-name-text {
             font-size: 13px;
@@ -2018,6 +2029,43 @@ if (!function_exists('buildWhatsAppLink')) {
             border-bottom: 1px solid #f1f5f9;
             padding-bottom: 12px;
             margin-bottom: 12px;
+        }
+
+        .order-header-left {
+            min-width: 0;
+            flex: 1;
+        }
+
+        .order-header-right {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        .shop-delivered-totals {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 2px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 4px 8px;
+            font-size: 11px;
+            line-height: 1.3;
+            color: #475569;
+            font-weight: 600;
+        }
+
+        .shop-deliv-row {
+            white-space: nowrap;
+        }
+
+        .shop-deliv-row strong {
+            color: #0f172a;
+            font-weight: 800;
         }
 
         .shop-name-title {
@@ -2664,7 +2712,11 @@ if (!function_exists('buildWhatsAppLink')) {
         <div class="header-inner">
             <a href="<?= zone_url($zone_slug) ?>" class="brand-cluster">
                 <div>
-                    <div class="brand-title">Liyas Delivery</div>
+                    <!-- <div class="brand-title">Liyas Delivery</div>
+                      -->
+                <span class="veh-num-badge">
+    <?= htmlspecialchars($zv['vehicle_number']) ?>
+</span>
                 </div>
             </a>
 
@@ -2680,7 +2732,7 @@ if (!function_exists('buildWhatsAppLink')) {
                 <!-- Quick New Delivery/Receipt -->
                 <a href="<?= zone_url($zone_slug, 'generate-receipt') ?>" class="btn-header-action btn-new-bill-header" title="Create Direct Bill / Spot Delivery">
                     <i class='bx bx-plus-circle' style="font-size: 16px;"></i>
-                    <span style=" @media(min-width: 480px){display: inline;}">Add Order</span>
+                   
                 </a>
             </div>
         </div>
@@ -2942,9 +2994,9 @@ if (!function_exists('buildWhatsAppLink')) {
                         <div class="vehicle-item-box">
                             <div class="vehicle-item-top">
                                 <div class="vehicle-name-info">
-                                    <span class="veh-num-badge">
+                                    <!-- <span class="veh-num-badge">
                                         <i class='bx bxs-truck' style="color: #60a5fa;"></i> <?= htmlspecialchars($zv['vehicle_number']) ?>
-                                    </span>
+                                    </span> -->
                                     <!-- <?php if (!empty($zv['vehicle_name'])): ?>
                                         <span class="veh-name-text"><?= htmlspecialchars($zv['vehicle_name']) ?></span>
                                     <?php endif; ?> -->
@@ -3281,7 +3333,7 @@ if (!function_exists('buildWhatsAppLink')) {
                 <article class="order-card <?= $isDueClearance ? 'due-clearance-card' : '' ?>" data-search="<?= htmlspecialchars($searchData) ?>">
                     <!-- Card Header -->
                     <div class="order-card-header">
-                        <div>
+                        <div class="order-header-left">
                             <h3 class="shop-name-title"><?= $shop ?></h3>
                             <div class="order-meta-row">
                                 <span class="order-id-tag" onclick="navigator.clipboard && navigator.clipboard.writeText('<?= htmlspecialchars($ordNum) ?>')" title="Click to copy">
@@ -3309,13 +3361,7 @@ if (!function_exists('buildWhatsAppLink')) {
                                     $ovCases = $ovLoad ? (int)$ovLoad['total_cases'] : null;
                                     $ovBreakdown = $ovLoad ? $ovLoad['breakdown_text'] : '';
                                 ?>
-                                    <span class="order-veh-badge" title="Vehicle: <?= htmlspecialchars($order['assigned_vehicle_number']) ?><?= !empty($order['assigned_vehicle_name']) ? ' (' . htmlspecialchars($order['assigned_vehicle_name']) . ')' : '' ?><?= ($status === 'delivered') ? ' (Delivered)' : ($ovCases !== null ? ' | Load Remaining: ' . $ovCases . ' cs (' . htmlspecialchars($ovBreakdown) . ')' : '') ?>">
-                                        <i class='bx bxs-truck' style="color: #60a5fa;"></i> 
-                                        <span><?= htmlspecialchars($order['assigned_vehicle_number']) ?></span>
-                                        <?php if ($status !== 'delivered' && $ovCases !== null): ?>
-                                            <span class="veh-cases-chip"><?= $ovCases ?> cs left</span>
-                                        <?php endif; ?>
-                                    </span>
+                              
                                 <?php else: ?>
                                     <?php if ($status === 'delivered'): ?>
                                         <span class="order-veh-badge" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-weight: 700;" title="Delivered direct to shop">
@@ -3344,11 +3390,15 @@ if (!function_exists('buildWhatsAppLink')) {
                             </div>
                         </div>
 
-                        <div>
+                        <div class="order-header-right">
                             <span class="status-badge status-<?= $status ?>">
                                 <span class="status-dot"></span>
                                 <?= ucfirst($status) ?>
                             </span>
+                            <div class="shop-delivered-totals" title="Overall cases delivered to this shop till now">
+                                <div class="shop-deliv-row">250 ML - <strong><?= (int)($order['shop_delivered_250ml'] ?? 0) ?></strong></div>
+                                <div class="shop-deliv-row">Others - <strong><?= (int)($order['shop_delivered_others'] ?? 0) ?></strong></div>
+                            </div>
                         </div>
                     </div>
 

@@ -136,25 +136,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'edit_product_load') {
         $loadId = (int)($_POST['load_id'] ?? 0);
         $cases  = (int)($_POST['cases'] ?? 0);
-        $zId    = !empty($_POST['zone_id']) ? (int)$_POST['zone_id'] : null;
+        $hasZonePost = array_key_exists('zone_id', $_POST);
+        $zId    = ($hasZonePost && !empty($_POST['zone_id'])) ? (int)$_POST['zone_id'] : null;
+        $hasNotesPost = array_key_exists('notes', $_POST);
         $notes  = trim($_POST['notes'] ?? '');
 
         if ($loadId <= 0 || $cases <= 0) {
             $_SESSION['error_message'] = "Please provide a valid load entry and positive case count.";
         } else {
-            $chk = $pdo->prepare("SELECT id, vehicle_id, product_id FROM vehicle_loads WHERE id = ? AND is_active = 1");
+            $chk = $pdo->prepare("
+                SELECT id, vehicle_id, zone_id, product_id, cases_loaded, initial_cases, shop_name, notes, DATE(created_at) AS load_date
+                FROM vehicle_loads
+                WHERE id = ? AND is_active = 1
+            ");
             $chk->execute([$loadId]);
             $loadRow = $chk->fetch(PDO::FETCH_ASSOC);
 
             if (!$loadRow) {
                 $_SESSION['error_message'] = "Active vehicle product load entry not found.";
             } else {
-                $upd = $pdo->prepare("
-                    UPDATE vehicle_loads 
-                    SET cases_loaded = ?, initial_cases = GREATEST(COALESCE(initial_cases, 0), ?), zone_id = ?, notes = ? 
-                    WHERE id = ?
-                ");
-                $upd->execute([$cases, $cases, $zId, $notes, $loadId]);
+                $todayDate = date('Y-m-d');
+                $rowZoneId = $hasZonePost ? $zId : (!empty($loadRow['zone_id']) ? (int)$loadRow['zone_id'] : null);
+                $rowNotes  = $hasNotesPost ? $notes : ($loadRow['notes'] ?? '');
+
+                if (($loadRow['load_date'] ?? '') === $todayDate) {
+                    // Same-day load: update in place
+                    $upd = $pdo->prepare("
+                        UPDATE vehicle_loads 
+                        SET cases_loaded = ?, initial_cases = GREATEST(COALESCE(initial_cases, 0), ?), zone_id = ?, notes = ? 
+                        WHERE id = ?
+                    ");
+                    $upd->execute([$cases, $cases, $rowZoneId, $rowNotes, $loadId]);
+                } else {
+                    // Prior-day load: preserve yesterday's snapshot untouched and record today's new load/adjustment
+                    $pdo->prepare("UPDATE vehicle_loads SET is_active = 0 WHERE id = ?")->execute([$loadId]);
+
+                    $carryNote = 'Vehicle Storage: Remaining carried over & updated from ' . (int)$loadRow['cases_loaded'] . ' to ' . $cases . ' cs';
+                    $insToday = $pdo->prepare("
+                        INSERT INTO vehicle_loads (vehicle_id, zone_id, product_id, order_id, cases_loaded, initial_cases, shop_name, is_active, notes, created_at)
+                        VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?, NOW())
+                    ");
+                    $insToday->execute([
+                        (int)$loadRow['vehicle_id'],
+                        $rowZoneId,
+                        !empty($loadRow['product_id']) ? (int)$loadRow['product_id'] : null,
+                        $cases,
+                        $cases,
+                        $loadRow['shop_name'] ?: null,
+                        $carryNote
+                    ]);
+                }
 
                 if (function_exists('quickLog')) {
                     quickLog($pdo, 'update', 'vehicle_load', $loadRow['vehicle_id'], "Updated vehicle load #{$loadId} to {$cases} cases");
@@ -163,7 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         $redirectZone = $_GET['zone'] ?? 'all';
-        header("Location: index.php?zone=" . urlencode($redirectZone));
+        header("Location: " . ($_SERVER['REQUEST_URI'] ?: ("index.php?zone=" . urlencode($redirectZone))));
         exit;
     }
 
@@ -172,17 +203,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $vId = (int)($_POST['vehicle_id'] ?? 0);
         $loadsData = $_POST['loads'] ?? [];
         if ($vId > 0 && is_array($loadsData)) {
+            $todayDate = date('Y-m-d');
+            $chkBatch = $pdo->prepare("
+                SELECT id, zone_id, product_id, cases_loaded, shop_name, DATE(created_at) AS load_date
+                FROM vehicle_loads
+                WHERE id = ? AND vehicle_id = ? AND is_active = 1
+            ");
             $upd = $pdo->prepare("UPDATE vehicle_loads SET cases_loaded = ?, initial_cases = GREATEST(COALESCE(initial_cases, 0), ?) WHERE id = ? AND vehicle_id = ? AND is_active = 1");
-            $del = $pdo->prepare("UPDATE vehicle_loads SET cases_loaded = 0, is_active = 0 WHERE id = ? AND vehicle_id = ? AND is_active = 1");
+            $delToday = $pdo->prepare("UPDATE vehicle_loads SET cases_loaded = 0, is_active = 0 WHERE id = ? AND vehicle_id = ? AND is_active = 1");
+            $deactOld = $pdo->prepare("UPDATE vehicle_loads SET is_active = 0 WHERE id = ? AND vehicle_id = ? AND is_active = 1");
+            $insToday = $pdo->prepare("
+                INSERT INTO vehicle_loads (vehicle_id, zone_id, product_id, order_id, cases_loaded, initial_cases, shop_name, is_active, notes, created_at)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?, NOW())
+            ");
             $totalUpdated = 0;
             foreach ($loadsData as $lId => $newCases) {
                 $lId = (int)$lId;
                 $newCases = max(0, (int)$newCases);
                 if ($lId > 0) {
-                    if ($newCases === 0) {
-                        $del->execute([$lId, $vId]);
+                    $chkBatch->execute([$lId, $vId]);
+                    $bRow = $chkBatch->fetch(PDO::FETCH_ASSOC);
+                    if (!$bRow) continue;
+
+                    if (($bRow['load_date'] ?? '') === $todayDate) {
+                        if ($newCases === 0) {
+                            $delToday->execute([$lId, $vId]);
+                        } else {
+                            $upd->execute([$newCases, $newCases, $lId, $vId]);
+                        }
                     } else {
-                        $upd->execute([$newCases, $newCases, $lId, $vId]);
+                        // Prior-day load: preserve yesterday's snapshot untouched
+                        $deactOld->execute([$lId, $vId]);
+                        if ($newCases > 0) {
+                            $carryNote = 'Vehicle Storage: Remaining carried over & updated from ' . (int)$bRow['cases_loaded'] . ' to ' . $newCases . ' cs';
+                            $insToday->execute([
+                                $vId,
+                                !empty($bRow['zone_id']) ? (int)$bRow['zone_id'] : null,
+                                !empty($bRow['product_id']) ? (int)$bRow['product_id'] : null,
+                                $newCases,
+                                $newCases,
+                                $bRow['shop_name'] ?: null,
+                                $carryNote
+                            ]);
+                        }
                     }
                     $totalUpdated++;
                 }

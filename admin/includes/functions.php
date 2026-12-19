@@ -2022,6 +2022,168 @@ if (!function_exists('attachPriorDues')) {
 }
 
 /**
+ * Attach overall cases delivered to each order's shop till now:
+ * - shop_delivered_250ml: total delivered cases of 250 ML products
+ * - shop_delivered_others: total delivered cases of all other products (500ml / 1/2L, 1L, 2L, etc.)
+ */
+if (!function_exists('attachShopDeliveredCases')) {
+	function attachShopDeliveredCases(PDO $pdo, array &$ordersList): void {
+		if (empty($ordersList)) return;
+
+		static $indexed = null;
+		if ($indexed === null) {
+			$ordersById = [];
+			$nameIndex  = [];
+			$phoneIndex = [];
+
+			$buildKeys = function (string $shop, string $cust, string $loc): array {
+				$keys = [];
+				if ($shop !== '') {
+					$keys[] = $shop;
+					if ($loc !== '') {
+						$keys[] = trim($shop . ' ' . $loc);
+						$keys[] = trim($shop . '-' . $loc);
+					}
+				}
+				if ($cust !== '' && !in_array($cust, $keys, true)) {
+					$keys[] = $cust;
+					if ($loc !== '') {
+						$keys[] = trim($cust . ' ' . $loc);
+						$keys[] = trim($cust . '-' . $loc);
+					}
+				}
+				return $keys;
+			};
+
+			try {
+				$sql = "
+					SELECT 
+						o.order_id,
+						TRIM(LOWER(COALESCE(o.shop_name, ''))) AS shop_name,
+						TRIM(LOWER(COALESCE(o.customer_name, ''))) AS customer_name,
+						TRIM(LOWER(COALESCE(o.location, ''))) AS order_location,
+						RIGHT(REGEXP_REPLACE(COALESCE(o.phone, ''), '[^0-9]', ''), 10) AS phone_10,
+						COALESCE(oi.quantity, 0) AS qty,
+						p.product_name,
+						p.name,
+						p.net_content,
+						p.net_content_unit
+					FROM orders o
+					JOIN order_items oi ON o.order_id = oi.order_id
+					LEFT JOIN products p ON oi.product_id = p.product_id
+					WHERE o.status = 'delivered'
+					  AND oi.quantity > 0
+					UNION ALL
+					SELECT 
+						o.order_id,
+						TRIM(LOWER(COALESCE(o.shop_name, ''))) AS shop_name,
+						TRIM(LOWER(COALESCE(o.customer_name, ''))) AS customer_name,
+						TRIM(LOWER(COALESCE(o.location, ''))) AS order_location,
+						RIGHT(REGEXP_REPLACE(COALESCE(o.phone, ''), '[^0-9]', ''), 10) AS phone_10,
+						COALESCE(o.quantity, 0) AS qty,
+						p.product_name,
+						p.name,
+						p.net_content,
+						p.net_content_unit
+					FROM orders o
+					LEFT JOIN products p ON o.product_id = p.product_id
+					WHERE o.status = 'delivered'
+					  AND o.product_id IS NOT NULL
+					  AND o.product_id > 0
+					  AND COALESCE(o.quantity, 0) > 0
+					  AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+				";
+				$stmt = $pdo->query($sql);
+				$rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+
+				foreach ($rows as $row) {
+					$oid = (int)($row['order_id'] ?? 0);
+					$qty = (int)($row['qty'] ?? 0);
+					if ($oid <= 0 || $qty <= 0) continue;
+
+					$volMl = getProductVolumeMl($row);
+					$is250 = (abs($volMl - 250.0) < 0.01);
+
+					if (!isset($ordersById[$oid])) {
+						$ordersById[$oid] = ['ml250' => 0, 'others' => 0];
+						$keys = $buildKeys(
+							$row['shop_name'] ?? '',
+							$row['customer_name'] ?? '',
+							$row['order_location'] ?? ''
+						);
+						foreach ($keys as $k) {
+							$nameIndex[$k][$oid] = true;
+						}
+						$p10 = trim($row['phone_10'] ?? '');
+						if (strlen($p10) >= 7) {
+							$phoneIndex[$p10][$oid] = true;
+						}
+					}
+
+					if ($is250) {
+						$ordersById[$oid]['ml250'] += $qty;
+					} else {
+						$ordersById[$oid]['others'] += $qty;
+					}
+				}
+			} catch (Exception $e) {
+				error_log("Error in attachShopDeliveredCases: " . $e->getMessage());
+			}
+
+			$indexed = [
+				'orders'    => $ordersById,
+				'names'     => $nameIndex,
+				'phones'    => $phoneIndex,
+				'buildKeys' => $buildKeys
+			];
+		}
+
+		$ordersById = $indexed['orders'];
+		$nameIndex  = $indexed['names'];
+		$phoneIndex = $indexed['phones'];
+		$buildKeys  = $indexed['buildKeys'];
+
+		foreach ($ordersList as &$targetOrd) {
+			$tShop = trim(strtolower($targetOrd['shop_name'] ?? ''));
+			$tCust = trim(strtolower($targetOrd['customer_name'] ?? ''));
+			$tLoc  = trim(strtolower($targetOrd['location'] ?? ''));
+			$cleanP = preg_replace('/[^0-9]/', '', $targetOrd['phone'] ?? '');
+			$tP10 = strlen($cleanP) >= 7 ? (strlen($cleanP) >= 10 ? substr($cleanP, -10) : $cleanP) : '';
+
+			$targetNames = $buildKeys($tShop, $tCust, $tLoc);
+			$matchedOrderIds = [];
+
+			if (!empty($targetNames)) {
+				foreach ($targetNames as $tn) {
+					if (!empty($nameIndex[$tn])) {
+						foreach ($nameIndex[$tn] as $oid => $_) {
+							$matchedOrderIds[$oid] = true;
+						}
+					}
+				}
+			} elseif ($tP10 !== '' && !empty($phoneIndex[$tP10])) {
+				foreach ($phoneIndex[$tP10] as $oid => $_) {
+					$matchedOrderIds[$oid] = true;
+				}
+			}
+
+			$sum250 = 0;
+			$sumOthers = 0;
+			foreach (array_keys($matchedOrderIds) as $oid) {
+				if (isset($ordersById[$oid])) {
+					$sum250 += $ordersById[$oid]['ml250'];
+					$sumOthers += $ordersById[$oid]['others'];
+				}
+			}
+
+			$targetOrd['shop_delivered_250ml']  = $sum250;
+			$targetOrd['shop_delivered_others'] = $sumOthers;
+		}
+		unset($targetOrd);
+	}
+}
+
+/**
  * Settle a shop's prior pending dues FIFO across unpaid receipts
  */
 function settleShopPriorDuesFifo(PDO $pdo, string $shopName, string $phone, float $amountToClear, string $mode = 'cash', string $referenceNote = '', int $excludeOrderId = 0, ?int $zoneId = null): array {
