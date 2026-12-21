@@ -3481,7 +3481,7 @@ if (!function_exists('buildWhatsAppLink')) {
                                 <span class="status-dot"></span>
                                 <?= ucfirst($status) ?>
                             </span>
-                            <div class="shop-delivered-totals" title="Overall cases delivered to this shop till now">
+                            <div class="shop-delivered-totals" title="Overall cases delivered to this shop (<?= htmlspecialchars($order['shop_delivered_cycle'] ?? '18th to 18th') ?>)">
                                 <div class="shop-deliv-row">250 ML - <strong><?= (int)($order['shop_delivered_250ml'] ?? 0) ?></strong></div>
                                 <div class="shop-deliv-row">Others - <strong><?= (int)($order['shop_delivered_others'] ?? 0) ?></strong></div>
                             </div>

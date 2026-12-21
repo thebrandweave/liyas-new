@@ -2022,9 +2022,11 @@ if (!function_exists('attachPriorDues')) {
 }
 
 /**
- * Attach overall cases delivered to each order's shop till now:
- * - shop_delivered_250ml: total delivered cases of 250 ML products
- * - shop_delivered_others: total delivered cases of all other products (500ml / 1/2L, 1L, 2L, etc.)
+ * Attach cases delivered to each order's shop for the active monthly 18th-to-18th cycle:
+ * - If today is on/after the 18th: from 18th of current month to 18th of next month
+ * - If today is before the 18th: from 18th of previous month to 18th of current month
+ * - shop_delivered_250ml: total delivered cases of 250 ML products in the cycle
+ * - shop_delivered_others: total delivered cases of all other products (500ml / 1/2L, 1L, 2L, etc.) in the cycle
  */
 if (!function_exists('attachShopDeliveredCases')) {
 	function attachShopDeliveredCases(PDO $pdo, array &$ordersList): void {
@@ -2035,6 +2037,16 @@ if (!function_exists('attachShopDeliveredCases')) {
 			$ordersById = [];
 			$nameIndex  = [];
 			$phoneIndex = [];
+
+			$dayOfMonth = (int)date('j');
+			if ($dayOfMonth >= 18) {
+				$cycleStart = date('Y-m-18 00:00:00');
+				$cycleEnd   = date('Y-m-18 00:00:00', strtotime('first day of next month'));
+			} else {
+				$cycleStart = date('Y-m-18 00:00:00', strtotime('first day of last month'));
+				$cycleEnd   = date('Y-m-18 00:00:00');
+			}
+			$cycleLabel = date('d M Y', strtotime($cycleStart)) . ' - ' . date('d M Y', strtotime($cycleEnd));
 
 			$buildKeys = function (string $shop, string $cust, string $loc): array {
 				$keys = [];
@@ -2070,9 +2082,12 @@ if (!function_exists('attachShopDeliveredCases')) {
 						p.net_content_unit
 					FROM orders o
 					JOIN order_items oi ON o.order_id = oi.order_id
+					LEFT JOIN receipts r ON o.order_id = r.order_id
 					LEFT JOIN products p ON oi.product_id = p.product_id
 					WHERE o.status = 'delivered'
 					  AND oi.quantity > 0
+					  AND COALESCE(r.created_at, o.updated_at, o.created_at) >= ?
+					  AND COALESCE(r.created_at, o.updated_at, o.created_at) < ?
 					UNION ALL
 					SELECT 
 						o.order_id,
@@ -2086,14 +2101,18 @@ if (!function_exists('attachShopDeliveredCases')) {
 						p.net_content,
 						p.net_content_unit
 					FROM orders o
+					LEFT JOIN receipts r ON o.order_id = r.order_id
 					LEFT JOIN products p ON o.product_id = p.product_id
 					WHERE o.status = 'delivered'
 					  AND o.product_id IS NOT NULL
 					  AND o.product_id > 0
 					  AND COALESCE(o.quantity, 0) > 0
 					  AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+					  AND COALESCE(r.created_at, o.updated_at, o.created_at) >= ?
+					  AND COALESCE(r.created_at, o.updated_at, o.created_at) < ?
 				";
-				$stmt = $pdo->query($sql);
+				$stmt = $pdo->prepare($sql);
+				$stmt->execute([$cycleStart, $cycleEnd, $cycleStart, $cycleEnd]);
 				$rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
 
 				foreach ($rows as $row) {
@@ -2131,10 +2150,11 @@ if (!function_exists('attachShopDeliveredCases')) {
 			}
 
 			$indexed = [
-				'orders'    => $ordersById,
-				'names'     => $nameIndex,
-				'phones'    => $phoneIndex,
-				'buildKeys' => $buildKeys
+				'orders'     => $ordersById,
+				'names'      => $nameIndex,
+				'phones'     => $phoneIndex,
+				'buildKeys'  => $buildKeys,
+				'cycleLabel' => $cycleLabel
 			];
 		}
 
@@ -2142,6 +2162,7 @@ if (!function_exists('attachShopDeliveredCases')) {
 		$nameIndex  = $indexed['names'];
 		$phoneIndex = $indexed['phones'];
 		$buildKeys  = $indexed['buildKeys'];
+		$cycleLabel = $indexed['cycleLabel'];
 
 		foreach ($ordersList as &$targetOrd) {
 			$tShop = trim(strtolower($targetOrd['shop_name'] ?? ''));
@@ -2178,6 +2199,7 @@ if (!function_exists('attachShopDeliveredCases')) {
 
 			$targetOrd['shop_delivered_250ml']  = $sum250;
 			$targetOrd['shop_delivered_others'] = $sumOthers;
+			$targetOrd['shop_delivered_cycle']  = $cycleLabel;
 		}
 		unset($targetOrd);
 	}
