@@ -290,8 +290,8 @@ function renderOrdersTbodyRows(array $orders, string $status_filter = 'all', str
     ob_start();
     if (empty($orders)) {
         ?>
-        <tr>
-            <td colspan="9" style="text-align: center; padding: 3rem; color: #64748b;">
+        <tr class="orders-empty-row">
+            <td colspan="9" class="orders-empty-cell" style="text-align: center; padding: 3rem; color: #64748b;">
                 No orders matching your criteria. <a href="create.php" style="color: var(--blue);">Create an order</a>
             </td>
         </tr>
@@ -305,205 +305,215 @@ function renderOrdersTbodyRows(array $orders, string $status_filter = 'all', str
             $zoneSlug = htmlspecialchars($order['zone_slug'] ?? '');
             ?>
             <tr data-order-id="<?= (int)$order['order_id'] ?>">
-                <td>
-                    <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
-                        <a href="view.php?id=<?= (int)$order['order_id'] ?>" style="font-weight: 600; color: #2563eb; text-decoration: none;">
-                            <?= htmlspecialchars($displayOrderNum) ?>
-                        </a>
-                        <?php if ((int)($order['is_reorder'] ?? 0) === 1): ?>
-                            <span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; display: inline-flex; align-items: center; gap: 2px;" title="<?= !empty($order['parent_order_id']) ? 'Reordered from Order #' . $order['parent_order_id'] : 'Reorder' ?>">
-                                🔁 Reorder <?= !empty($order['parent_order_id']) ? '(#' . $order['parent_order_id'] . ')' : '' ?>
-                            </span>
-                        <?php endif; ?>
-                        <?php if (!empty($order['zone_name'])): ?>
-                            <?php if ((int)$order['is_zone_read'] === 1): ?>
-                                <i class='bx bx-check-double' id="zone-check-icon-<?= (int)$order['order_id'] ?>" style="color: #059669; font-size: 25px;" title="<?= !empty($order['zone_read_at']) ? 'Checked by ' . $zoneDisplay . ' on ' . date('d M, h:i A', strtotime($order['zone_read_at'])) : 'Checked by ' . $zoneDisplay ?>"></i>
-                            <?php else: ?>
-                                <span class="order-num-status-dot unread" id="zone-check-icon-<?= (int)$order['order_id'] ?>" title="Waiting for <?= $zoneDisplay ?> to check"></span>
+                <td class="col-id" data-label="Order ID">
+                    <div class="td-val">
+                        <div class="td-inline-flex" style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                            <a href="view.php?id=<?= (int)$order['order_id'] ?>" style="font-weight: 600; color: #2563eb; text-decoration: none;">
+                                <?= htmlspecialchars($displayOrderNum) ?>
+                            </a>
+                            <?php if ((int)($order['is_reorder'] ?? 0) === 1): ?>
+                                <span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; display: inline-flex; align-items: center; gap: 2px;" title="<?= !empty($order['parent_order_id']) ? 'Reordered from Order #' . $order['parent_order_id'] : 'Reorder' ?>">
+                                    🔁 Reorder <?= !empty($order['parent_order_id']) ? '(#' . $order['parent_order_id'] . ')' : '' ?>
+                                </span>
                             <?php endif; ?>
+                            <?php if (!empty($order['zone_name'])): ?>
+                                <?php if ((int)$order['is_zone_read'] === 1): ?>
+                                    <i class='bx bx-check-double' id="zone-check-icon-<?= (int)$order['order_id'] ?>" style="color: #059669; font-size: 22px;" title="<?= !empty($order['zone_read_at']) ? 'Checked by ' . $zoneDisplay . ' on ' . date('d M, h:i A', strtotime($order['zone_read_at'])) : 'Checked by ' . $zoneDisplay ?>"></i>
+                                <?php else: ?>
+                                    <span class="order-num-status-dot unread" id="zone-check-icon-<?= (int)$order['order_id'] ?>" title="Waiting for <?= $zoneDisplay ?> to check"></span>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                        <?php if (!empty($order['bill_number'])): ?>
+                            <div style="font-size: 11px; color: #c61b1b; font-weight: 500;">
+                                <span>Bill No</span> <?= htmlspecialchars($order['bill_number']) ?>
+                            </div>
                         <?php endif; ?>
                     </div>
-                    <?php if (!empty($order['bill_number'])): ?>
-                        <div style="font-size: 11px; color: #c61b1b; font-weight: 500;">
-                            <span>Bill No</span> <?= htmlspecialchars($order['bill_number']) ?>
-                        </div>
-                    <?php endif; ?>
                 </td>
-                <td>
-                    <div style="font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                        <span><?= $shopName ?></span>
-                        <?php if ((float)($order['prior_due_amount'] ?? 0) > 0): ?>
-                            <span style="background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 3px;" title="Shop has prior pending due from earlier deliveries">
-                                <i class='bx bxs-error-circle'></i> Prior Due: <?= formatCurrency($order['prior_due_amount']) ?>
-                            </span>
-                        <?php endif; ?>
-                    </div>
-                  <?php if (!empty($order['location'])): ?>
-    <div style="font-size: 12px; color: #64748b;">
-        <i class='bx bx-map-pin' style="font-size: 11px;"></i>
-        <?= nl2br(htmlspecialchars(wordwrap($order['location'], 30, "\n", true))) ?>
-    </div>
-<?php endif; ?>
-                    <?php if (!empty($order['phone'])): ?>
-                        <div style="font-size: 12px; color: #64748b;">
-                            <i class='bx bx-phone' style="font-size: 11px;"></i> <?= htmlspecialchars($order['phone']) ?>
-                        </div>
-                    <?php endif; ?>
-                </td>
-                <td>
-                    <?php if (!empty($order['zone_name'])): ?>
-                        <span class="order-zone-tag">
-                            <?= $zoneDisplay ?>
-                        </span>
-                        <div style="margin-top: 4px;">
-                            <?php if ((int)$order['is_zone_read'] === 1): ?>
-                          
-                            <?php else: ?>
-                                <span class="zone-seen-badge unread" id="zone-status-badge-<?= (int)$order['order_id'] ?>" title="Waiting for <?= $zoneDisplay ?> to open / check">
-                                    <i class='bx bx-bell'></i> Unchecked
+                <td class="col-shop" data-label="Shop / Customer">
+                    <div class="td-val">
+                        <div class="td-inline-flex" style="font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <span><?= $shopName ?></span>
+                            <?php if ((float)($order['prior_due_amount'] ?? 0) > 0): ?>
+                                <span style="background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 3px;" title="Shop has prior pending due from earlier deliveries">
+                                    <i class='bx bxs-error-circle'></i> Prior Due: <?= formatCurrency($order['prior_due_amount']) ?>
                                 </span>
                             <?php endif; ?>
                         </div>
-                    <?php else: ?>
-                        <span class="order-zone-tag none">Central</span>
-                    <?php endif; ?>
-
-                    <?php if (!empty($order['assigned_vehicle_number'])): ?>
-                        <div style="margin-top: 5px;">
-                            <span class="order-veh-badge" style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;" title="Assigned Delivery Vehicle: <?= htmlspecialchars($order['assigned_vehicle_number']) ?><?= !empty($order['assigned_vehicle_name']) ? ' (' . htmlspecialchars($order['assigned_vehicle_name']) . ')' : '' ?>">
-                                <i class='bx bxs-truck' style="color: #2563eb;"></i> <?= htmlspecialchars($order['assigned_vehicle_number']) ?>
-                            </span>
-                        </div>
-                    <?php else: ?>
-                        <div style="margin-top: 5px;">
-                            <span style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #94a3b8; font-weight: 500;" title="No delivery vehicle assigned">
-                                <i class='bx bx-car' style="font-size: 12px;"></i> No Vehicle
-                            </span>
-                        </div>
-                    <?php endif; ?>
-                </td>
-                <td>
-                    <div style="font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                        <span><?= $prodName ?></span>
-                        <?php if ((int)($order['items_count'] ?? 0) > 1): ?>
-                            <span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; font-size: 11px; padding: 1px 6px; border-radius: 4px; font-weight: 700;" title="<?= htmlspecialchars($order['items_summary'] ?? '') ?>">
-                                +<?= ((int)$order['items_count'] - 1) ?> more
-                            </span>
+                        <?php if (!empty($order['location'])): ?>
+                            <div style="font-size: 12px; color: #64748b;">
+                                <i class='bx bx-map-pin' style="font-size: 11px;"></i>
+                                <?= nl2br(htmlspecialchars(wordwrap($order['location'], 30, "\n", true))) ?>
+                            </div>
+                        <?php endif; ?>
+                        <?php if (!empty($order['phone'])): ?>
+                            <div style="font-size: 12px; color: #64748b;">
+                                <i class='bx bx-phone' style="font-size: 11px;"></i> <?= htmlspecialchars($order['phone']) ?>
+                            </div>
                         <?php endif; ?>
                     </div>
-                    <?php if ((int)($order['items_count'] ?? 0) > 1 && !empty($order['items_summary'])): ?>
-                        <div style="font-size: 11px; color: #64748b; margin-top: 2px;" title="<?= htmlspecialchars($order['items_summary']) ?>">
-                            <?= htmlspecialchars($order['items_summary']) ?>
-                        </div>
-                    <?php elseif (!empty($order['net_content'])): ?>
-                        <!-- <div style="font-size: 11px; color: #64748b;">
-                            <?= (float)$order['net_content'] ?> <?= htmlspecialchars($order['net_content_unit'] ?? '') ?>
-                        </div> -->
-                    <?php endif; ?>
                 </td>
-                <td>
-                    <strong style="font-size: 14px;"><?= (int)$order['quantity'] ?></strong> <span style="font-size: 11px; color: #64748b;">Cases total</span>
-                </td>
-                <td>
-                    <div style="font-weight: 600; color: #0f172a; font-size: 14px;">
-                        <?= formatCurrency($order['total_amount']) ?>
-                    </div>
-                    <?php if ((float)$order['discount'] > 0): ?>
-                        <div style="font-size: 11px; color: #ef4444;">
-                            - <?= formatCurrency($order['discount']) ?> off
-                        </div>
-                    <?php endif; ?>
-                    <?php 
-                    $adminCash = (float)($order['receipt_cash'] ?? 0);
-                    $adminDue = (float)($order['receipt_due'] ?? 0);
-                    $adminCredit = (float)($order['receipt_credit'] ?? 0);
-                    ?>
-                    <?php if (!empty($order['bill_number'])): ?>
-                        <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
-                            <?php if ($adminCash > 0): ?>
-                                <span style="font-size: 11px; color: #059669; font-weight: 600;">Cash: <?= formatCurrency($adminCash) ?></span>
-                            <?php endif; ?>
-                            <?php if ($adminCredit > 0): ?>
-                                <span style="font-size: 11px; color: #2563eb; font-weight: 600;">UPI: <?= formatCurrency($adminCredit) ?></span>
-                            <?php endif; ?>
-                            <?php if ($adminDue > 0): ?>
-                                <span style="font-size: 11px; color: #dc2626; font-weight: 700; background: #fee2e2; padding: 1px 5px; border-radius: 3px; display: inline-block; width: fit-content;" title="Credit / Outstanding Due on this bill">Credit: <?= formatCurrency($adminDue) ?></span>
-                            <?php endif; ?>
-                        </div>
-                    <?php endif; ?>
-                </td>
-                <td>
-                    <!-- Inline Quick Status Updater -->
-                    <?php
-                        $st = strtolower(trim((string)$order['status']));
-                        $statusClasses = [
-                            'pending'    => 'status-pending',
-                            'processing' => 'status-processing',
-                            'shipped'    => 'status-shipped',
-                            'delivered'  => 'status-delivered',
-                            'cancelled'  => 'status-cancelled',
-                            'returned'   => 'status-returned'
-                        ];
-                        $currentStatusClass = $statusClasses[$st] ?? 'status-pending';
-                    ?>
-                    <form action="index.php?filter=<?= urlencode($status_filter) ?>&zone=<?= urlencode($zone_filter) ?>" method="POST" style="margin: 0;" class="status-update-form" data-order-id="<?= (int)$order['order_id'] ?>">
-                        <input type="hidden" name="update_status" value="1">
-                        <input type="hidden" name="order_id" value="<?= (int)$order['order_id'] ?>">
-                        <select name="status" class="status-select-input <?= $currentStatusClass ?>" onchange="handleOrderStatusChange(this, <?= (int)$order['order_id'] ?>)">
-                            <option value="pending" <?= ($st === 'pending') ? 'selected' : '' ?>>Pending</option>
-                            <option value="processing" <?= ($st === 'processing') ? 'selected' : '' ?>>Processing</option>
-                            <option value="shipped" <?= ($st === 'shipped') ? 'selected' : '' ?>>Shipped</option>
-                            <option value="delivered" <?= ($st === 'delivered') ? 'selected' : '' ?>>Delivered</option>
-                            <option value="cancelled" <?= ($st === 'cancelled') ? 'selected' : '' ?>>Cancelled</option>
-                            <option value="returned" <?= ($st === 'returned') ? 'selected' : '' ?>>Returned</option>
-                        </select>
-                    </form>
-                </td>
+                <td class="col-zone" data-label="Zone">
+                    <div class="td-val">
+                        <?php if (!empty($order['zone_name'])): ?>
+                            <span class="order-zone-tag">
+                                <?= $zoneDisplay ?>
+                            </span>
+                            <div style="margin-top: 4px;">
+                                <?php if ((int)$order['is_zone_read'] !== 1): ?>
+                                    <span class="zone-seen-badge unread" id="zone-status-badge-<?= (int)$order['order_id'] ?>" title="Waiting for <?= $zoneDisplay ?> to open / check">
+                                        <i class='bx bx-bell'></i> Unchecked
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+                        <?php else: ?>
+                            <span class="order-zone-tag none">Central</span>
+                        <?php endif; ?>
 
-                <td>
-                    <div style="font-size: 13px; color: #475569;">
-                        <?= date('d M Y', strtotime($order['created_at'])) ?>
-                    </div>
-                    <div style="font-size: 11px; color: #94a3b8;">
-                        <?= date('h:i A', strtotime($order['created_at'])) ?>
+                        <?php if (!empty($order['assigned_vehicle_number'])): ?>
+                            <div style="margin-top: 5px;">
+                                <span class="order-veh-badge" style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;" title="Assigned Delivery Vehicle: <?= htmlspecialchars($order['assigned_vehicle_number']) ?><?= !empty($order['assigned_vehicle_name']) ? ' (' . htmlspecialchars($order['assigned_vehicle_name']) . ')' : '' ?>">
+                                    <i class='bx bxs-truck' style="color: #2563eb;"></i> <?= htmlspecialchars($order['assigned_vehicle_number']) ?>
+                                </span>
+                            </div>
+                        <?php else: ?>
+                            <div style="margin-top: 5px;">
+                                <span style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #94a3b8; font-weight: 500;" title="No delivery vehicle assigned">
+                                    <i class='bx bx-car' style="font-size: 12px;"></i> No Vehicle
+                                </span>
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </td>
-               <td style="position: relative;">
-    <div class="action-menu">
-        <button type="button"
-                class="three-dot-btn"
-                onclick="toggleActionMenu(this)"
-                title="More actions"
-                aria-label="More actions"
-                aria-expanded="false">
-            <i class='bx bx-dots-vertical-rounded'></i>
-        </button>
+                <td class="col-product" data-label="Product">
+                    <div class="td-val">
+                        <div class="td-inline-flex" style="font-weight: 600; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <span><?= $prodName ?></span>
+                            <?php if ((int)($order['items_count'] ?? 0) > 1): ?>
+                                <span style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; font-size: 11px; padding: 1px 6px; border-radius: 4px; font-weight: 700;" title="<?= htmlspecialchars($order['items_summary'] ?? '') ?>">
+                                    +<?= ((int)$order['items_count'] - 1) ?> more
+                                </span>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ((int)($order['items_count'] ?? 0) > 1 && !empty($order['items_summary'])): ?>
+                            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" title="<?= htmlspecialchars($order['items_summary']) ?>">
+                                <?= htmlspecialchars($order['items_summary']) ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </td>
+                <td class="col-qty" data-label="Qty">
+                    <div class="td-val">
+                        <strong style="font-size: 14px;"><?= (int)$order['quantity'] ?></strong> <span style="font-size: 11px; color: #64748b;">Cases total</span>
+                    </div>
+                </td>
+                <td class="col-amount" data-label="Amount">
+                    <div class="td-val">
+                        <div style="font-weight: 600; color: #0f172a; font-size: 14px;">
+                            <?= formatCurrency($order['total_amount']) ?>
+                        </div>
+                        <?php if ((float)$order['discount'] > 0): ?>
+                            <div style="font-size: 11px; color: #ef4444;">
+                                - <?= formatCurrency($order['discount']) ?> off
+                            </div>
+                        <?php endif; ?>
+                        <?php 
+                        $adminCash = (float)($order['receipt_cash'] ?? 0);
+                        $adminDue = (float)($order['receipt_due'] ?? 0);
+                        $adminCredit = (float)($order['receipt_credit'] ?? 0);
+                        ?>
+                        <?php if (!empty($order['bill_number'])): ?>
+                            <div class="td-amount-breakdown" style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
+                                <?php if ($adminCash > 0): ?>
+                                    <span style="font-size: 11px; color: #059669; font-weight: 600;">Cash: <?= formatCurrency($adminCash) ?></span>
+                                <?php endif; ?>
+                                <?php if ($adminCredit > 0): ?>
+                                    <span style="font-size: 11px; color: #2563eb; font-weight: 600;">UPI: <?= formatCurrency($adminCredit) ?></span>
+                                <?php endif; ?>
+                                <?php if ($adminDue > 0): ?>
+                                    <span style="font-size: 11px; color: #dc2626; font-weight: 700; background: #fee2e2; padding: 1px 5px; border-radius: 3px; display: inline-block; width: fit-content;" title="Credit / Outstanding Due on this bill">Credit: <?= formatCurrency($adminDue) ?></span>
+                                <?php endif; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </td>
+                <td class="col-status" data-label="Status">
+                    <div class="td-val">
+                        <?php
+                            $st = strtolower(trim((string)$order['status']));
+                            $statusClasses = [
+                                'pending'    => 'status-pending',
+                                'processing' => 'status-processing',
+                                'shipped'    => 'status-shipped',
+                                'delivered'  => 'status-delivered',
+                                'cancelled'  => 'status-cancelled',
+                                'returned'   => 'status-returned'
+                            ];
+                            $currentStatusClass = $statusClasses[$st] ?? 'status-pending';
+                        ?>
+                        <form action="index.php?filter=<?= urlencode($status_filter) ?>&zone=<?= urlencode($zone_filter) ?>" method="POST" style="margin: 0;" class="status-update-form" data-order-id="<?= (int)$order['order_id'] ?>">
+                            <input type="hidden" name="update_status" value="1">
+                            <input type="hidden" name="order_id" value="<?= (int)$order['order_id'] ?>">
+                            <select name="status" class="status-select-input <?= $currentStatusClass ?>" onchange="handleOrderStatusChange(this, <?= (int)$order['order_id'] ?>)">
+                                <option value="pending" <?= ($st === 'pending') ? 'selected' : '' ?>>Pending</option>
+                                <option value="processing" <?= ($st === 'processing') ? 'selected' : '' ?>>Processing</option>
+                                <option value="shipped" <?= ($st === 'shipped') ? 'selected' : '' ?>>Shipped</option>
+                                <option value="delivered" <?= ($st === 'delivered') ? 'selected' : '' ?>>Delivered</option>
+                                <option value="cancelled" <?= ($st === 'cancelled') ? 'selected' : '' ?>>Cancelled</option>
+                                <option value="returned" <?= ($st === 'returned') ? 'selected' : '' ?>>Returned</option>
+                            </select>
+                        </form>
+                    </div>
+                </td>
+                <td class="col-date" data-label="Date">
+                    <div class="td-val">
+                        <div style="font-size: 13px; color: #475569;">
+                            <?= date('d M Y', strtotime($order['created_at'])) ?>
+                        </div>
+                        <div style="font-size: 11px; color: #94a3b8;">
+                            <?= date('h:i A', strtotime($order['created_at'])) ?>
+                        </div>
+                    </div>
+                </td>
+                <td class="col-actions" data-label="Actions" style="position: relative;">
+                    <div class="td-val">
+                        <div class="action-menu">
+                            <button type="button"
+                                    class="three-dot-btn"
+                                    onclick="toggleActionMenu(this)"
+                                    title="More actions"
+                                    aria-label="More actions"
+                                    aria-expanded="false">
+                                <i class='bx bx-dots-vertical-rounded'></i>
+                            </button>
 
-        <div class="action-dropdown">
-            <a href="view.php?id=<?= (int)$order['order_id'] ?>">
-                <i class='bx bx-show'></i> View
-            </a>
+                            <div class="action-dropdown">
+                                <a href="view.php?id=<?= (int)$order['order_id'] ?>">
+                                    <i class='bx bx-show'></i> View
+                                </a>
 
-            <a href="create.php?reorder_id=<?= (int)$order['order_id'] ?>">
-                <i class='bx bx-refresh'></i> Reorder
-            </a>
+                                <a href="create.php?reorder_id=<?= (int)$order['order_id'] ?>">
+                                    <i class='bx bx-refresh'></i> Reorder
+                                </a>
 
-            <a href="edit.php?id=<?= (int)$order['order_id'] ?>">
-                <i class='bx bx-edit'></i> Edit
-            </a>
+                                <a href="edit.php?id=<?= (int)$order['order_id'] ?>">
+                                    <i class='bx bx-edit'></i> Edit
+                                </a>
 
-            <button type="button" class="three-dot-menu-item" onclick="openAdminAssignVehicleModal(<?= (int)$order['order_id'] ?>, '<?= htmlspecialchars(addslashes($displayOrderNum), ENT_QUOTES, 'UTF-8') ?>', <?= (int)($order['resolved_vehicle_id'] ?? 0) ?>, <?= (int)($order['zone_id'] ?? 0) ?>)" style="width: 100%; text-align: left; background: none; border: none; padding: 8px 12px; font-size: 13px; color: #1e293b; display: flex; align-items: center; gap: 8px; cursor: pointer; text-decoration: none;">
-                <i class='bx bxs-truck' style="color: #2563eb; font-size: 15px;"></i> <?= !empty($order['assigned_vehicle_number']) ? 'Change Vehicle' : 'Assign Vehicle' ?>
-            </button>
+                                <button type="button" class="three-dot-menu-item" onclick="openAdminAssignVehicleModal(<?= (int)$order['order_id'] ?>, '<?= htmlspecialchars(addslashes($displayOrderNum), ENT_QUOTES, 'UTF-8') ?>', <?= (int)($order['resolved_vehicle_id'] ?? 0) ?>, <?= (int)($order['zone_id'] ?? 0) ?>)" style="width: 100%; text-align: left; background: none; border: none; padding: 8px 10px; font-size: 13px; color: #334155; display: flex; align-items: center; gap: 9px; cursor: pointer; border-radius: 5px; white-space: nowrap;">
+                                    <i class='bx bxs-truck' style="color: #2563eb; font-size: 17px;"></i> <?= !empty($order['assigned_vehicle_number']) ? 'Change Vehicle' : 'Assign Vehicle' ?>
+                                </button>
 
-            <a href="delete.php?id=<?= (int)$order['order_id'] ?>"
-               class="delete-action"
-               onclick="return confirm('Are you sure you want to delete order <?= htmlspecialchars(addslashes($displayOrderNum), ENT_QUOTES, 'UTF-8') ?>?');">
-                <i class='bx bx-trash'></i> Delete
-            </a>
-        </div>
-    </div>
-</td>
+                                <a href="delete.php?id=<?= (int)$order['order_id'] ?>"
+                                   class="delete-action"
+                                   onclick="return confirm('Are you sure you want to delete order <?= htmlspecialchars(addslashes($displayOrderNum), ENT_QUOTES, 'UTF-8') ?>?');">
+                                    <i class='bx bx-trash'></i> Delete
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </td>
             </tr>
             <?php
         }
@@ -519,10 +529,10 @@ function renderOrdersPagination(int $page, int $total_pages, string $status_filt
     $extraShop = (!empty($shop_filter) && $shop_filter !== 'all') ? ('&shop=' . urlencode($shop_filter)) : '';
     ob_start();
     ?>
-    <div style="padding: 1.25rem; display: flex; justify-content: center; gap: 6px; border-top: 1px solid var(--border-light);">
+    <div class="orders-pagination">
         <?php for ($i = 1; $i <= $total_pages; $i++): ?>
             <a href="index.php?page=<?= $i ?>&filter=<?= urlencode($status_filter) ?>&zone=<?= urlencode($zone_filter) ?>&search=<?= urlencode($search) ?><?= $extraShop ?>" 
-               style="padding: 6px 12px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 500; <?= ($i === $page) ? 'background: #2563eb; color: #fff;' : 'background: #f1f5f9; color: #334155;' ?>">
+               class="orders-page-link <?= ($i === $page) ? 'active' : '' ?>">
                 <?= $i ?>
             </a>
         <?php endfor; ?>
@@ -565,6 +575,10 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
     <link rel="stylesheet" href="../assets/css/prody-admin.css?v=<?= filemtime(__DIR__ . '/../assets/css/prody-admin.css') ?>">
     <style>
         body { font-family: 'Poppins', sans-serif; }
+        /* Prevent flex child overflow on desktop */
+        .main-content {
+            min-width: 0;
+        }
         table th, thead th, th {
             color: #000000 !important;
             font-weight: 700 !important;
@@ -585,8 +599,74 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
             padding: 3px;
             overflow-x: auto;
             max-width: 100%;
+            -webkit-overflow-scrolling: touch;
         }
-
+        .orders-filter-form {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .orders-search-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .orders-search-input {
+            width: 190px;
+            height: 38px;
+            padding: 0.45rem 0.75rem;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font-size: 13px;
+            font-family: inherit;
+            background: #fff;
+            color: #1e293b;
+            outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        .orders-search-input:focus,
+        .zone-select-filter:focus {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+        .orders-search-btn {
+            height: 38px;
+            padding: 0 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            background: #fff;
+            color: #334155;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.15s;
+        }
+        .orders-search-btn:hover {
+            background: #f1f5f9;
+            color: #0f172a;
+        }
+        .orders-reset-btn {
+            height: 38px;
+            padding: 0 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            background: #f1f5f9;
+            color: #475569;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+        }
+        .orders-reset-btn:hover {
+            background: #e2e8f0;
+            color: #0f172a;
+        }
 
         .table-card {
             background: var(--bg-white);
@@ -598,6 +678,88 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
         .table-responsive-wrapper {
             overflow-x: auto;
             -webkit-overflow-scrolling: touch;
+        }
+
+        /* Clean Desktop Table Sizing */
+        .orders-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .orders-table th {
+            padding: 11px 12px !important;
+            font-size: 11.5px;
+            white-space: nowrap;
+        }
+        .orders-table td {
+            padding: 11px 12px !important;
+            font-size: 13px;
+            vertical-align: top;
+        }
+        .orders-table td.col-shop,
+        .orders-table td.col-product {
+            white-space: normal;
+            min-width: 150px;
+            max-width: 240px;
+            word-break: break-word;
+        }
+        .orders-table td.col-zone {
+            white-space: normal;
+            min-width: 120px;
+        }
+        .orders-table td.col-actions {
+            text-align: center;
+            width: 56px;
+        }
+
+        /* Clean Add Order Button */
+        .btn-add-order {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 9px 16px;
+            border-radius: 8px;
+            background: #2563eb;
+            color: #ffffff;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            white-space: nowrap;
+            box-shadow: 0 1px 3px rgba(37, 99, 235, 0.25);
+            transition: background 0.15s, transform 0.15s;
+        }
+        .btn-add-order:hover {
+            background: #1d4ed8;
+            color: #ffffff;
+            transform: translateY(-1px);
+        }
+
+        /* Pagination */
+        .orders-pagination {
+            padding: 1.15rem;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            border-top: 1px solid var(--border-light);
+        }
+        .orders-page-link {
+            padding: 6px 12px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 500;
+            background: #f1f5f9;
+            color: #334155;
+            transition: all 0.15s;
+        }
+        .orders-page-link:hover {
+            background: #e2e8f0;
+        }
+        .orders-page-link.active {
+            background: #2563eb;
+            color: #ffffff;
         }
 
         .action-menu {
@@ -627,7 +789,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
         .action-dropdown {
             display: none;
             position: fixed;
-            min-width: 155px;
+            min-width: 160px;
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 8px;
@@ -660,8 +822,9 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
             font-size: 17px;
         }
 
-        .action-dropdown a:hover {
-            background: #f1f5f9;
+        .action-dropdown a:hover,
+        .action-dropdown .three-dot-menu-item:hover {
+            background: #f1f5f9 !important;
         }
 
         .action-dropdown a.delete-action {
@@ -669,7 +832,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
         }
 
         .action-dropdown a.delete-action:hover {
-            background: #fef2f2;
+            background: #fef2f2 !important;
         }
         .status-pill {
             padding: 6px 14px;
@@ -705,12 +868,15 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
             color: #fff;
         }
         .zone-select-filter {
-            padding: 0.5rem 0.75rem;
+            height: 38px;
+            padding: 0.45rem 0.75rem;
             border: 1px solid #d1d5db;
             border-radius: 8px;
             font-size: 13px;
             font-family: inherit;
             background: #fff;
+            color: #1e293b;
+            outline: none;
         }
         /* Inline Status Dropdown Select */
         .status-select-input {
@@ -883,6 +1049,176 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
             0% { transform: scale(0.8); opacity: 0.7; }
             100% { transform: scale(1.3); opacity: 1; }
         }
+
+        /* Responsive Breakpoints (Tablet & Mobile) */
+        @media (max-width: 1180px) {
+            .filter-bar {
+                flex-direction: column;
+                align-items: stretch;
+            }
+            .status-pill-group {
+                width: 100%;
+            }
+            .orders-filter-form {
+                width: 100%;
+            }
+            .orders-search-group {
+                flex: 1 1 220px;
+            }
+            .orders-search-input {
+                width: 100%;
+                flex: 1;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .orders-filter-form {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px !important;
+            }
+            .orders-filter-form .zone-select-filter {
+                width: 100% !important;
+                max-width: 100% !important;
+                flex: none !important;
+            }
+            .orders-search-group {
+                grid-column: 1 / -1;
+                width: 100%;
+                display: flex;
+                flex-wrap: nowrap;
+                gap: 6px;
+            }
+            .orders-search-group .orders-search-input {
+                flex: 1 1 auto !important;
+                width: auto !important;
+                min-width: 0 !important;
+            }
+            .orders-search-btn {
+                flex: 0 0 42px !important;
+                width: 42px !important;
+            }
+            .orders-reset-btn {
+                grid-column: 1 / -1;
+                justify-content: center;
+                width: 100%;
+            }
+            .btn-add-order {
+                width: 100%;
+            }
+
+            /* Mobile Order Cards (replaces wide 9-column table on small screens) */
+            .table-card {
+                background: transparent;
+                border: none;
+            }
+            .table-card .table-header {
+                background: #ffffff;
+                border: 1px solid var(--border-light);
+                border-radius: 10px;
+                margin-bottom: 10px;
+                padding: 12px 14px !important;
+            }
+            .table-responsive-wrapper {
+                overflow-x: visible;
+            }
+            .orders-table,
+            .orders-table thead,
+            .orders-table tbody,
+            .orders-table tr,
+            .orders-table td {
+                display: block;
+                width: 100%;
+                min-width: 0 !important;
+            }
+            .orders-table thead {
+                display: none;
+            }
+            .orders-table tbody tr {
+                background: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 12px;
+                margin-bottom: 12px;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+                overflow: hidden;
+            }
+            .orders-table tbody tr:hover {
+                background: #ffffff;
+            }
+            .orders-table td {
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-start;
+                gap: 12px;
+                padding: 10px 14px !important;
+                border: none !important;
+                border-bottom: 1px solid #f1f5f9 !important;
+                white-space: normal !important;
+                min-width: 0 !important;
+                max-width: none !important;
+                width: 100% !important;
+                text-align: right;
+            }
+            .orders-table td:last-child {
+                border-bottom: none !important;
+                align-items: center;
+            }
+            .orders-table td::before {
+                content: attr(data-label);
+                font-size: 11px;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.04em;
+                color: #64748b;
+                flex-shrink: 0;
+                padding-top: 2px;
+                text-align: left;
+            }
+            .orders-table td .td-val {
+                min-width: 0;
+                flex: 1;
+                text-align: right;
+            }
+            .orders-table td .td-inline-flex {
+                justify-content: flex-end;
+            }
+            .orders-table td .td-amount-breakdown {
+                align-items: flex-end;
+            }
+            .orders-table td.col-id {
+                background: #f8fafc;
+            }
+            .orders-table td.orders-empty-cell {
+                display: block !important;
+                text-align: center !important;
+                padding: 2.5rem 1rem !important;
+            }
+            .orders-table td.orders-empty-cell::before {
+                content: none !important;
+            }
+            .orders-pagination {
+                background: #ffffff;
+                border: 1px solid var(--border-light);
+                border-radius: 10px;
+                margin-top: 4px;
+            }
+            .shop-delivery-banner {
+                padding: 14px 16px !important;
+            }
+            .shop-banner-stats > div {
+                flex: 1 1 calc(50% - 8px);
+                min-width: 110px !important;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .orders-filter-form {
+                grid-template-columns: 1fr;
+            }
+            .shop-banner-stats > div {
+                flex: 1 1 100%;
+            }
+        }
     </style>
 </head>
 <body>
@@ -927,7 +1263,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                     </div>
 
                     <!-- Zone, Shop Filter & Search -->
-                    <form action="index.php" method="GET" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <form action="index.php" method="GET" class="orders-filter-form">
                         <input type="hidden" name="filter" value="<?= htmlspecialchars($status_filter) ?>">
                         
                         <select name="zone" class="zone-select-filter" onchange="this.form.submit()">
@@ -948,10 +1284,12 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                             <?php endforeach; ?>
                         </select>
 
-                        <input type="search" name="search" placeholder="Search orders..." value="<?= htmlspecialchars($search) ?>" class="form-input" style="width: 180px;">
-                        <button type="submit" class="header-btn" style="padding: 0.5rem;"><i class='bx bx-search'></i></button>
+                        <div class="orders-search-group">
+                            <input type="search" name="search" placeholder="Search orders..." value="<?= htmlspecialchars($search) ?>" class="orders-search-input">
+                            <button type="submit" class="orders-search-btn" title="Search"><i class='bx bx-search'></i></button>
+                        </div>
                         <?php if ($shop_filter !== 'all' || $zone_filter !== 'all' || !empty($search) || $status_filter !== 'all'): ?>
-                            <a href="index.php" class="header-btn" style="text-decoration: none; padding: 0.5rem 0.75rem; background: #f1f5f9; color: #64748b;" title="Reset all filters">
+                            <a href="index.php" class="orders-reset-btn" title="Reset all filters">
                                 <i class='bx bx-x'></i> Reset
                             </a>
                         <?php endif; ?>
@@ -974,7 +1312,7 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                                     <?php if ($shopSummary['total_due'] > 0): ?> &bull; <span style="color: #fca5a5; font-weight: 700;">Outstanding Due: <?= formatCurrency($shopSummary['total_due']) ?></span><?php endif; ?>
                                 </div>
                             </div>
-                            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <div class="shop-banner-stats" style="display: flex; gap: 10px; flex-wrap: wrap;">
                                 <div style="background: rgba(255,255,255,0.12); padding: 8px 14px; border-radius: 8px; text-align: center; min-width: 110px;">
                                     <div style="font-size: 11px; text-transform: uppercase; color: #93c5fd; font-weight: 600;">Previous Orders</div>
                                     <div style="font-size: 20px; font-weight: 800;"><?= number_format($shopSummary['previous_cases']) ?> <span style="font-size: 11px; font-weight: 500;">cases</span></div>
@@ -1006,14 +1344,15 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
                           
                         </div>
                         <div class="table-actions">
-                            <a href="create.php" class="btn-action btn-add noselect" style="text-decoration: none;">
-                                <span class="text">+ Add Order</span>
+                            <a href="create.php" class="btn-add-order noselect">
+                                <i class='bx bx-plus'></i>
+                                <span>Add Order</span>
                             </a>
                         </div>
                     </div>
                     
                     <div class="table-responsive-wrapper">
-                        <table>
+                        <table class="orders-table">
                             <thead>
                                 <tr>
                                     <th>Order ID</th>
